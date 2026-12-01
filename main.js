@@ -275,7 +275,7 @@ function buatAnalisaSituasiLengkap() {
     return `${kesimpulan} Sistem berjalan pada ${modeKalimat}. Tinggi air ${air} sentimeter atau ${pct} persen dan tren air ${trenKalimat}. Cuaca ${cuaca} dengan suhu ${suhu} derajat celcius. ${mitigasiKalimat} ${dayaKalimat}`;
 }
 
-// ================= 1. SISTEM VOICE AI ANTI-LOOPING =================
+// ================= 1. SISTEM VOICE AI ANTI-LOOPING (FIXED) =================
 let handsFreeStandby = true;
 let manualListenMode = false;
 let isSpeakingAI     = false;
@@ -285,9 +285,23 @@ let lastProcessedTxt = "";
 let lastProcessedAt  = 0;
 let manualTimeout    = null;
 let resumeTimer      = null;
+let speakWatchdog    = null;
+window._activeUtterance = null; // Cegah Garbage Collection di Chrome/Edge
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const recognition = SpeechRecognition ? new SpeechRecognition() : null;
+
+function pilihSuaraIndonesia() {
+    if (!window.speechSynthesis) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    return voices.find(v => v.lang && v.lang.toLowerCase() === 'id-id')
+        || voices.find(v => v.lang && v.lang.toLowerCase().startsWith('id'))
+        || null;
+}
+
+if (window.speechSynthesis && typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
+    window.speechSynthesis.onvoiceschanged = pilihSuaraIndonesia;
+}
 
 function updateAIButtonUI() {
     const btn = document.getElementById('btn-ai');
@@ -310,9 +324,15 @@ function updateAIButtonUI() {
 }
 
 function startRecognitionSafely() {
-    if (!recognition || isSpeakingAI || window.speechSynthesis.speaking || isRecRunning) return;
+    if (!recognition || isSpeakingAI || isRecRunning) return;
     if (!handsFreeStandby && !manualListenMode) return;
-    try { recognition.start(); } catch (e) {}
+    try {
+        recognition.start();
+    } catch (e) {
+        if (e.name !== 'InvalidStateError') {
+            addLog('ERR', `Voice AI gagal mulai: ${e.message || e.name}`);
+        }
+    }
 }
 
 function stopRecognitionSafely() {
@@ -325,36 +345,64 @@ function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
     try {
         if (resumeTimer) clearTimeout(resumeTimer);
         if (manualTimeout) clearTimeout(manualTimeout);
+        if (speakWatchdog) clearTimeout(speakWatchdog);
+
         manualListenMode = false;
         isSpeakingAI = true;
 
-        let teksBersih = bersihkanTeksSuara(teks);
-        let estimasiDurasiMs = Math.max(2800, teksBersih.length * 80);
-        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1800;
+        const teksBersih = bersihkanTeksSuara(teks);
+        const estimasiDurasiMs = Math.max(3000, teksBersih.length * 85);
+        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1200;
 
         stopRecognitionSafely();
-        window.speechSynthesis.cancel();
-
-        let msg = new SpeechSynthesisUtterance(teksBersih);
-        msg.lang = 'id-ID';
-        msg.pitch = pitch;
-        msg.rate = rate;
         updateAIButtonUI();
 
-        const selesaiBicara = () => {
+        if (!window.speechSynthesis) {
             isSpeakingAI = false;
-            ignoreVoiceUntil = Date.now() + 1500;
+            ignoreVoiceUntil = 0;
+            updateAIButtonUI();
+            return;
+        }
+
+        window.speechSynthesis.cancel();
+
+        let sudahSelesai = false;
+        const selesaiBicara = () => {
+            if (sudahSelesai) return;
+            sudahSelesai = true;
+            if (speakWatchdog) clearTimeout(speakWatchdog);
+            window._activeUtterance = null;
+            isSpeakingAI = false;
+            ignoreVoiceUntil = Date.now() + 900;
             updateAIButtonUI();
             if (handsFreeStandby && systemBooted) {
-                resumeTimer = setTimeout(() => { startRecognitionSafely(); }, 1600);
+                resumeTimer = setTimeout(() => { startRecognitionSafely(); }, 1000);
             }
         };
 
-        msg.onend = selesaiBicara;
-        msg.onerror = selesaiBicara;
-        window.speechSynthesis.speak(msg);
+        // Watchdog anti-macet bila browser tidak memicu event onend
+        speakWatchdog = setTimeout(() => {
+            try { window.speechSynthesis.cancel(); } catch (e) {}
+            selesaiBicara();
+        }, estimasiDurasiMs + 3000);
+
+        // Jeda 60 ms setelah cancel() agar Chromium tidak membuang utterance
+        setTimeout(() => {
+            const msg = new SpeechSynthesisUtterance(teksBersih);
+            msg.lang = 'id-ID';
+            msg.pitch = pitch;
+            msg.rate = rate;
+            const voiceId = pilihSuaraIndonesia();
+            if (voiceId) msg.voice = voiceId;
+
+            msg.onend = selesaiBicara;
+            msg.onerror = selesaiBicara;
+            window._activeUtterance = msg;
+            window.speechSynthesis.speak(msg);
+        }, 60);
     } catch (e) {
         isSpeakingAI = false;
+        ignoreVoiceUntil = 0;
         updateAIButtonUI();
     }
 }
@@ -370,27 +418,29 @@ if (recognition) {
     };
 
     recognition.onresult = function(e) {
-        if (isSpeakingAI || window.speechSynthesis.speaking || Date.now() < ignoreVoiceUntil) return;
+        if (isSpeakingAI || (!manualListenMode && Date.now() < ignoreVoiceUntil)) return;
 
         const rawTranscript = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
         if (!rawTranscript || rawTranscript.length < 2) return;
 
-        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 4000) return;
+        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 3500) return;
 
-        const panggilWakeWord = rawTranscript.includes('aegis') || rawTranscript.includes('ejis') || rawTranscript.includes('agis');
+        const wakePattern = /\b(aegis|ejis|agis|egis|igis|ajis|edis|regis|a gis|e gis|asisten)\b/i;
+        const panggilWakeWord = wakePattern.test(rawTranscript);
         if (!manualListenMode && !panggilWakeWord) return;
 
         lastProcessedTxt = rawTranscript;
         lastProcessedAt  = Date.now();
 
         let sisaKalimat = rawTranscript
-            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|asisten)\b/gi, '')
+            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|egis|igis|ajis|edis|regis|a gis|e gis|asisten)\b/gi, '')
             .trim();
 
-        if (panggilWakeWord && sisaKalimat.length < 3) {
+        if (panggilWakeWord && !manualListenMode && sisaKalimat.length < 3) {
             playVoiceCommandBeep();
             addLog('AI', `🎙️ Panggilan "Aegis" aktif — silakan ucapkan perintah (8 detik)...`);
             manualListenMode = true;
+            ignoreVoiceUntil = 0;
             updateAIButtonUI();
             if (manualTimeout) clearTimeout(manualTimeout);
             manualTimeout = setTimeout(() => {
@@ -403,8 +453,11 @@ if (recognition) {
         const perintah = rawTranscript;
         let jawaban = "";
 
-        if (perintah.includes('situasi') || perintah.includes('kondisi') || perintah.includes('laporan') || perintah.includes('analisa') || perintah.includes('semua')) {
+        if (perintah.includes('situasi') || perintah.includes('kondisi') || perintah.includes('laporan') || perintah.includes('analisa') || perintah.includes('semua') || perintah.includes('status') || perintah.includes('cek sistem')) {
             jawaban = buatAnalisaSituasiLengkap();
+        }
+        else if (perintah.includes('halo') || perintah.includes('hai') || perintah.includes('tes') || perintah.includes('siapa')) {
+            jawaban = `Halo ${userName}, asisten pemantau banjir aktif. Anda dapat menanyakan kondisi air, cuaca, baterai, panel surya, atau mengendalikan pompa dan kamera.`;
         }
         else if (perintah.includes('mode manual') || perintah.includes('sistem manual')) {
             if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengubah mode sistem.";
@@ -429,30 +482,17 @@ if (recognition) {
         }
         else if (perintah.includes('nyalakan pompa') || perintah.includes('hidupkan pompa') || perintah.includes('aktifkan pompa') || perintah.includes('pompa nyala') || perintah.includes('pompa on')) {
             if (userRole !== 'developer') jawaban = "Maaf, akses ditolak. Hanya Developer yang dapat menyalakan pompa penguras.";
-            else {
-                window.setRelayChannel(1, true);
-                jawaban = "Siap. Menyalakan pompa penguras air pada jalur satu sekarang.";
-            }
+            else { window.setRelayChannel(1, true); jawaban = "Siap. Menyalakan pompa penguras air pada jalur satu sekarang."; }
         } else if (perintah.includes('matikan pompa') || perintah.includes('hentikan pompa') || perintah.includes('pompa mati') || perintah.includes('pompa off')) {
             if (userRole !== 'developer') jawaban = "Maaf, akses ditolak. Hanya Developer yang dapat mematikan pompa penguras.";
-            else {
-                window.setRelayChannel(1, false);
-                jawaban = "Siap. Perintah mematikan pompa penguras air telah dikirim.";
-            }
+            else { window.setRelayChannel(1, false); jawaban = "Siap. Perintah mematikan pompa penguras air telah dikirim."; }
         }
         else if (perintah.includes('adaptor') || perintah.includes('cas listrik') || perintah.includes('charger')) {
             if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengubah sumber pengisian daya.";
-            else {
-                window.setATSMode(false);
-                window.toggleChargeMode('ADAPTOR');
-                jawaban = "Siap. Mengalihkan jalur pengisian daya baterai ke mode Adaptor D C.";
-            }
+            else { window.setATSMode(false); window.toggleChargeMode('ADAPTOR'); jawaban = "Siap. Mengalihkan jalur pengisian daya baterai ke mode Adaptor D C."; }
         } else if (perintah.includes('mode solar') || perintah.includes('panel surya') || perintah.includes('pakai solar') || perintah.includes('ganti ke solar') || perintah.includes('tenaga surya')) {
             if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengubah sumber pengisian daya.";
-            else {
-                window.toggleChargeMode('SOLAR');
-                jawaban = "Siap. Mengalihkan jalur pengisian daya baterai ke mode Solar Panel.";
-            }
+            else { window.toggleChargeMode('SOLAR'); jawaban = "Siap. Mengalihkan jalur pengisian daya baterai ke mode Solar Panel."; }
         } else if (perintah.includes('mode otomatis') || perintah.includes('ats otomatis')) {
             if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengatur sistem A T S.";
             else { window.setATSMode(true); jawaban = "Mode Smart A T S otomatis diaktifkan."; }
@@ -506,7 +546,7 @@ if (recognition) {
                 jawaban = "Mengubah status lampu flash kamera pemantau.";
             } else jawaban = "Akses lampu flash kamera hanya untuk Developer.";
         }
-        else if (perintah.includes('air') || perintah.includes('banjir') || perintah.includes('siaga')) {
+        else if (perintah.includes('air') || perintah.includes('banjir') || perintah.includes('siaga') || perintah.includes('tinggi') || perintah.includes('level')) {
             jawaban = `Tinggi genangan air saat ini ${formatAngkaSuara(currentWaterHeightCm)} sentimeter atau ${formatAngkaSuara(currentWaterPct)} persen dengan status lingkungan ${currentStatus}. Prediksi selanjutnya ${formatAngkaSuara(currentNextPred)} sentimeter.`;
         } else if (perintah.includes('cuaca')) {
             jawaban = `Pemindaian cuaca di Kalideres saat ini menunjukkan kondisi ${document.getElementById('teks-cuaca')?.innerText || 'cerah'} dengan suhu ${formatAngkaSuara(document.getElementById('teks-suhu')?.innerText || 28)} derajat celcius.`;
@@ -514,11 +554,11 @@ if (recognition) {
             jawaban = `Pompa penguras berstatus ${actualPumpActive ? 'menyala aktif' : 'siaga'} dengan debit aliran ${formatAngkaSuara(document.getElementById('yf-flowrate')?.innerText || 0)} liter per menit.`;
         } else if (perintah.includes('suhu')) {
             jawaban = `Suhu lingkungan saat ini berada di angka ${formatAngkaSuara(document.getElementById('teks-suhu')?.innerText || 28)} derajat celcius.`;
-        } else if (perintah.includes('solar')) {
+        } else if (perintah.includes('solar') || perintah.includes('surya')) {
             let sV = formatAngkaSuara(document.getElementById('top-solar-v')?.innerText || 0);
             let sI = formatAngkaSuara(document.getElementById('top-solar-i')?.innerText || 0);
             jawaban = `Tegangan panel surya saat ini ${sV} volt dengan arus ${sI} miliampere.`;
-        } else if (perintah.includes('baterai') || perintah.includes('aki') || perintah.includes('daya') || perintah.includes('tegangan')) {
+        } else if (perintah.includes('baterai') || perintah.includes('aki') || perintah.includes('daya') || perintah.includes('tegangan') || perintah.includes('volt') || perintah.includes('arus')) {
             let bV   = formatAngkaSuara(document.getElementById('top-batt-v')?.innerText || 0);
             let bI   = formatAngkaSuara(document.getElementById('top-batt-i')?.innerText || 0);
             let bPct = (document.getElementById('top-batt-pct')?.innerText || '0%').replace('%', ' persen');
@@ -526,23 +566,24 @@ if (recognition) {
         } else if (perintah.includes('sinyal') || perintah.includes('lora')) {
             let rssiTxt = latestLoRaRSSI !== null ? `${latestLoRaRSSI} dBm dengan rasio sinyal ${formatAngkaSuara(latestLoRaSNR)} desibel` : "belum menerima paket dari gateway LoRa";
             jawaban = `Kekuatan sinyal radio LoRa terpantau ${rssiTxt}.`;
+        } else {
+            // Fallback agar AI selalu memberi respons saat ucapan belum cocok kata kunci
+            jawaban = "Maaf, perintah belum dikenali. Coba katakan: laporan situasi, cek air, cek baterai, atau nyalakan pompa.";
         }
 
-        if (jawaban !== "") {
-            if (manualTimeout) clearTimeout(manualTimeout);
-            manualListenMode = false;
-            addLog('AI', `Suara Masuk: "${perintah}"`);
-            playVoiceCommandBeep();
-            addLog('AI', `Suara Keluar: "${jawaban}"`);
-            setTimeout(() => { bicaraAI(jawaban); }, 180);
-        }
+        if (manualTimeout) clearTimeout(manualTimeout);
+        manualListenMode = false;
+        addLog('AI', `Suara Masuk: "${perintah}"`);
+        playVoiceCommandBeep();
+        addLog('AI', `Suara Keluar: "${jawaban}"`);
+        setTimeout(() => { bicaraAI(jawaban); }, 180);
     };
 
     recognition.onend = function() {
         isRecRunning = false;
         updateAIButtonUI();
-        if (!isSpeakingAI && !window.speechSynthesis.speaking && handsFreeStandby && systemBooted) {
-            setTimeout(() => { startRecognitionSafely(); }, 1200);
+        if (!isSpeakingAI && handsFreeStandby && systemBooted) {
+            setTimeout(() => { startRecognitionSafely(); }, 900);
         }
     };
 
@@ -551,14 +592,58 @@ if (recognition) {
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
             handsFreeStandby = false;
             manualListenMode = false;
+            addLog('ERR', 'Izin mikrofon ditolak browser. Aktifkan izin Microphone di ikon gembok alamat web.');
             updateAIButtonUI();
             return;
         }
+        if (e.error !== 'no-speech' && e.error !== 'aborted') {
+            addLog('ERR', `Voice AI error: ${e.error}`);
+        }
         if (!isSpeakingAI && handsFreeStandby && systemBooted) {
-            setTimeout(() => { startRecognitionSafely(); }, 2000);
+            setTimeout(() => { startRecognitionSafely(); }, 1500);
         }
     };
 }
+
+window.toggleVoiceAI = function() {
+    if (!recognition) {
+        alert("Browser Anda belum mendukung fitur suara Web Speech API. Gunakan Google Chrome atau Edge.");
+        return;
+    }
+
+    if (isSpeakingAI) {
+        if (speakWatchdog) clearTimeout(speakWatchdog);
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+        window._activeUtterance = null;
+        isSpeakingAI = false;
+        manualListenMode = false;
+        ignoreVoiceUntil = 0;
+        updateAIButtonUI();
+        if (handsFreeStandby && systemBooted) {
+            setTimeout(() => { startRecognitionSafely(); }, 400);
+        }
+        return;
+    }
+
+    if (!manualListenMode) {
+        manualListenMode = true;
+        handsFreeStandby = true;
+        ignoreVoiceUntil = 0; // Wajib di-reset agar ucapan langsung diproses
+        playVoiceCommandBeep();
+        addLog('AI', '🎙️ Mode dengar manual aktif (8 detik). Silakan bicara...');
+        updateAIButtonUI();
+        startRecognitionSafely();
+        if (manualTimeout) clearTimeout(manualTimeout);
+        manualTimeout = setTimeout(() => {
+            manualListenMode = false;
+            updateAIButtonUI();
+        }, 8000);
+    } else {
+        manualListenMode = false;
+        if (manualTimeout) clearTimeout(manualTimeout);
+        updateAIButtonUI();
+    }
+};
 
 window.toggleVoiceAI = function() {
     if (!recognition) {
