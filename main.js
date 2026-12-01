@@ -275,7 +275,7 @@ function buatAnalisaSituasiLengkap() {
     return `${kesimpulan} Sistem berjalan pada ${modeKalimat}. Tinggi air ${air} sentimeter atau ${pct} persen dan tren air ${trenKalimat}. Cuaca ${cuaca} dengan suhu ${suhu} derajat celcius. ${mitigasiKalimat} ${dayaKalimat}`;
 }
 
-// ================= 1. SISTEM VOICE AI ANTI-LOOPING (FIXED) =================
+// ================= 1. SISTEM VOICE AI ANTI-LOOPING (FIXED & RESPONSIF) =================
 let handsFreeStandby = true;
 let manualListenMode = false;
 let isSpeakingAI     = false;
@@ -286,7 +286,7 @@ let lastProcessedAt  = 0;
 let manualTimeout    = null;
 let resumeTimer      = null;
 let speakWatchdog    = null;
-window._activeUtterance = null; // Cegah Garbage Collection di Chrome/Edge
+window._activeUtterance = null;
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const recognition = SpeechRecognition ? new SpeechRecognition() : null;
@@ -303,20 +303,26 @@ if (window.speechSynthesis && typeof window.speechSynthesis.onvoiceschanged !== 
     window.speechSynthesis.onvoiceschanged = pilihSuaraIndonesia;
 }
 
-function updateAIButtonUI() {
+function updateAIButtonUI(previewText = "") {
     const btn = document.getElementById('btn-ai');
     const txt = document.getElementById('ai-text');
     if (!btn || !txt) return;
 
     if (isSpeakingAI) {
         btn.classList.add('listening');
-        txt.innerText = "🔊 AI BERBICARA (KLIK UNTUK STOP)";
-    } else if (manualListenMode) {
+        txt.innerText = "🔊 AI BERBICARA (KLIK STOP)";
+    } else if (previewText) {
+        btn.classList.add('listening');
+        txt.innerText = `🎙️ "${previewText.slice(0, 22)}..."`;
+    } else if (manualListenMode && isRecRunning) {
         btn.classList.add('listening');
         txt.innerText = "🎙️ SILAKAN UCAPKAN PERINTAH...";
-    } else if (handsFreeStandby) {
+    } else if (handsFreeStandby && isRecRunning) {
         btn.classList.remove('listening');
-        txt.innerText = 'AI SIAGA (PANGGIL "AEGIS")';
+        txt.innerText = '🟢 MIC AKTIF (PANGGIL "AEGIS")';
+    } else if (handsFreeStandby && !isRecRunning) {
+        btn.classList.remove('listening');
+        txt.innerText = "⚠️ KLIK UNTUK AKTIFKAN MIC";
     } else {
         btn.classList.remove('listening');
         txt.innerText = "🔇 VOICE AI OFF";
@@ -330,7 +336,8 @@ function startRecognitionSafely() {
         recognition.start();
     } catch (e) {
         if (e.name !== 'InvalidStateError') {
-            addLog('ERR', `Voice AI gagal mulai: ${e.message || e.name}`);
+            addLog('ERR', `Mic gagal mulai (${e.name}). Klik tombol Voice AI.`);
+            updateAIButtonUI();
         }
     }
 }
@@ -341,7 +348,7 @@ function stopRecognitionSafely() {
     isRecRunning = false;
 }
 
-function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
+function bicaraAI(teks, pitch = 1.05, rate = 0.98, lanjutDengarManual = false) {
     try {
         if (resumeTimer) clearTimeout(resumeTimer);
         if (manualTimeout) clearTimeout(manualTimeout);
@@ -351,8 +358,8 @@ function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
         isSpeakingAI = true;
 
         const teksBersih = bersihkanTeksSuara(teks);
-        const estimasiDurasiMs = Math.max(3000, teksBersih.length * 85);
-        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1200;
+        const estimasiDurasiMs = Math.max(2500, teksBersih.length * 85);
+        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1000;
 
         stopRecognitionSafely();
         updateAIButtonUI();
@@ -373,20 +380,30 @@ function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
             if (speakWatchdog) clearTimeout(speakWatchdog);
             window._activeUtterance = null;
             isSpeakingAI = false;
-            ignoreVoiceUntil = Date.now() + 900;
-            updateAIButtonUI();
-            if (handsFreeStandby && systemBooted) {
-                resumeTimer = setTimeout(() => { startRecognitionSafely(); }, 1000);
+
+            if (lanjutDengarManual) {
+                manualListenMode = true;
+                ignoreVoiceUntil = 0;
+                updateAIButtonUI();
+                resumeTimer = setTimeout(() => { startRecognitionSafely(); }, 350);
+                manualTimeout = setTimeout(() => {
+                    manualListenMode = false;
+                    updateAIButtonUI();
+                }, 10000);
+            } else {
+                ignoreVoiceUntil = Date.now() + 700;
+                updateAIButtonUI();
+                if (handsFreeStandby && systemBooted) {
+                    resumeTimer = setTimeout(() => { startRecognitionSafely(); }, 800);
+                }
             }
         };
 
-        // Watchdog anti-macet bila browser tidak memicu event onend
         speakWatchdog = setTimeout(() => {
             try { window.speechSynthesis.cancel(); } catch (e) {}
             selesaiBicara();
-        }, estimasiDurasiMs + 3000);
+        }, estimasiDurasiMs + 2500);
 
-        // Jeda 60 ms setelah cancel() agar Chromium tidak membuang utterance
         setTimeout(() => {
             const msg = new SpeechSynthesisUtterance(teksBersih);
             msg.lang = 'id-ID';
@@ -410,7 +427,7 @@ function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
 if (recognition) {
     recognition.lang = 'id-ID';
     recognition.continuous = true;
-    recognition.interimResults = false;
+    recognition.interimResults = true; // Tampilkan pratinjau langsung saat suara masuk
 
     recognition.onstart = function() {
         isRecRunning = true;
@@ -418,14 +435,32 @@ if (recognition) {
     };
 
     recognition.onresult = function(e) {
-        if (isSpeakingAI || (!manualListenMode && Date.now() < ignoreVoiceUntil)) return;
+        if (isSpeakingAI) return;
 
-        const rawTranscript = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
+        let finalTranscript = "";
+        let interimTranscript = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+            const seg = e.results[i][0].transcript || "";
+            if (e.results[i].isFinal) finalTranscript += seg + " ";
+            else interimTranscript += seg + " ";
+        }
+
+        // Tampilkan indikasi langsung di tombol saat suara tertangkap mic
+        if (interimTranscript.trim().length > 0) {
+            updateAIButtonUI(interimTranscript.trim());
+        }
+
+        const rawTranscript = finalTranscript.toLowerCase().trim();
         if (!rawTranscript || rawTranscript.length < 2) return;
 
-        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 3500) return;
+        updateAIButtonUI();
+        if (!manualListenMode && Date.now() < ignoreVoiceUntil) return;
+        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 3000) return;
 
-        const wakePattern = /\b(aegis|ejis|agis|egis|igis|ajis|edis|regis|a gis|e gis|asisten)\b/i;
+        // Catat semua suara final yang masuk agar mudah dipantau di terminal
+        addLog('AI', `👂 Mic menangkap: "${rawTranscript}"`);
+
+        const wakePattern = /\b(aegis|ejis|agis|egis|igis|ajis|edis|regis|azis|aziz|ajiz|ais|agiz|ejiz|edgis|hajis|gis|a gis|e gis|asisten|sistem)\b/i;
         const panggilWakeWord = wakePattern.test(rawTranscript);
         if (!manualListenMode && !panggilWakeWord) return;
 
@@ -433,20 +468,16 @@ if (recognition) {
         lastProcessedAt  = Date.now();
 
         let sisaKalimat = rawTranscript
-            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|egis|igis|ajis|edis|regis|a gis|e gis|asisten)\b/gi, '')
+            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|egis|igis|ajis|edis|regis|azis|aziz|ajiz|ais|agiz|ejiz|edgis|hajis|gis|a gis|e gis|asisten|sistem)\b/gi, '')
             .trim();
 
+        // Jika hanya memanggil "Aegis" / "Halo Aegis", jawab dengan suara lalu buka mode dengar 10 detik
         if (panggilWakeWord && !manualListenMode && sisaKalimat.length < 3) {
-            playVoiceCommandBeep();
-            addLog('AI', `🎙️ Panggilan "Aegis" aktif — silakan ucapkan perintah (8 detik)...`);
-            manualListenMode = true;
-            ignoreVoiceUntil = 0;
-            updateAIButtonUI();
-            if (manualTimeout) clearTimeout(manualTimeout);
-            manualTimeout = setTimeout(() => {
-                manualListenMode = false;
-                updateAIButtonUI();
-            }, 8000);
+            playBeep(880, 'sine', 0.1, 0.18);
+            setTimeout(() => playBeep(1320, 'sine', 0.12, 0.2), 100);
+            const sapa = "Ya, siap. Silakan ucapkan perintah.";
+            addLog('AI', `Suara Keluar: "${sapa}"`);
+            bicaraAI(sapa, 1.05, 1.0, true);
             return;
         }
 
@@ -567,14 +598,13 @@ if (recognition) {
             let rssiTxt = latestLoRaRSSI !== null ? `${latestLoRaRSSI} dBm dengan rasio sinyal ${formatAngkaSuara(latestLoRaSNR)} desibel` : "belum menerima paket dari gateway LoRa";
             jawaban = `Kekuatan sinyal radio LoRa terpantau ${rssiTxt}.`;
         } else {
-            // Fallback agar AI selalu memberi respons saat ucapan belum cocok kata kunci
             jawaban = "Maaf, perintah belum dikenali. Coba katakan: laporan situasi, cek air, cek baterai, atau nyalakan pompa.";
         }
 
         if (manualTimeout) clearTimeout(manualTimeout);
         manualListenMode = false;
-        addLog('AI', `Suara Masuk: "${perintah}"`);
-        playVoiceCommandBeep();
+        playBeep(880, 'sine', 0.08, 0.16);
+        setTimeout(() => playBeep(1320, 'sine', 0.12, 0.18), 90);
         addLog('AI', `Suara Keluar: "${jawaban}"`);
         setTimeout(() => { bicaraAI(jawaban); }, 180);
     };
@@ -582,8 +612,8 @@ if (recognition) {
     recognition.onend = function() {
         isRecRunning = false;
         updateAIButtonUI();
-        if (!isSpeakingAI && handsFreeStandby && systemBooted) {
-            setTimeout(() => { startRecognitionSafely(); }, 900);
+        if (!isSpeakingAI && (handsFreeStandby || manualListenMode) && systemBooted) {
+            setTimeout(() => { startRecognitionSafely(); }, 700);
         }
     };
 
@@ -592,18 +622,59 @@ if (recognition) {
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
             handsFreeStandby = false;
             manualListenMode = false;
-            addLog('ERR', 'Izin mikrofon ditolak browser. Aktifkan izin Microphone di ikon gembok alamat web.');
+            addLog('ERR', 'Izin mikrofon ditolak browser. Aktifkan Microphone di ikon gembok URL.');
             updateAIButtonUI();
             return;
         }
-        if (e.error !== 'no-speech' && e.error !== 'aborted') {
+        if (e.error === 'network') {
+            addLog('ERR', 'Browser memblokir layanan Speech-to-Text (error: network). Gunakan Google Chrome/Edge.');
+        } else if (e.error === 'audio-capture') {
+            addLog('ERR', 'Mikrofon tidak terdeteksi oleh sistem operasi.');
+        } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
             addLog('ERR', `Voice AI error: ${e.error}`);
         }
-        if (!isSpeakingAI && handsFreeStandby && systemBooted) {
+        updateAIButtonUI();
+        if (!isSpeakingAI && (handsFreeStandby || manualListenMode) && systemBooted) {
             setTimeout(() => { startRecognitionSafely(); }, 1500);
         }
     };
 }
+
+window.toggleVoiceAI = function() {
+    if (!recognition) {
+        alert("Browser Anda belum mendukung Web Speech API. Gunakan Google Chrome atau Microsoft Edge.");
+        return;
+    }
+
+    if (isSpeakingAI) {
+        if (speakWatchdog) clearTimeout(speakWatchdog);
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+        window._activeUtterance = null;
+        isSpeakingAI = false;
+        manualListenMode = false;
+        ignoreVoiceUntil = 0;
+        updateAIButtonUI();
+        if (handsFreeStandby && systemBooted) {
+            setTimeout(() => { startRecognitionSafely(); }, 350);
+        }
+        return;
+    }
+
+    manualListenMode = true;
+    handsFreeStandby = true;
+    ignoreVoiceUntil = 0;
+    playBeep(880, 'sine', 0.08, 0.18);
+    setTimeout(() => playBeep(1320, 'sine', 0.12, 0.2), 90);
+    addLog('AI', '🎙️ Mode dengar aktif (10 detik). Silakan bicara...');
+    updateAIButtonUI();
+    startRecognitionSafely(); // Dipanggil langsung di dalam klik user agar izin mic selalu terbuka
+
+    if (manualTimeout) clearTimeout(manualTimeout);
+    manualTimeout = setTimeout(() => {
+        manualListenMode = false;
+        updateAIButtonUI();
+    }, 10000);
+};
 
 window.toggleVoiceAI = function() {
     if (!recognition) {
