@@ -1,0 +1,8 @@
+{
+  "name": "aegis-web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node -e \"const fs=require('fs');const cfg={FIREBASE_API_KEY:process.env.AEGIS_FIREBASE_API_KEY||'',FIREBASE_AUTH_DOMAIN:process.env.AEGIS_FIREBASE_AUTH_DOMAIN||'',FIREBASE_DATABASE_URL:process.env.AEGIS_FIREBASE_DATABASE_URL||'',FIREBASE_PROJECT_ID:process.env.AEGIS_FIREBASE_PROJECT_ID||'',FIREBASE_STORAGE_BUCKET:process.env.AEGIS_FIREBASE_STORAGE_BUCKET||'',FIREBASE_MESSAGING_SENDER_ID:process.env.AEGIS_FIREBASE_MESSAGING_SENDER_ID||'',FIREBASE_APP_ID:process.env.AEGIS_FIREBASE_APP_ID||'',TELEGRAM_BOT_TOKEN:process.env.AEGIS_TELEGRAM_BOT_TOKEN||'',TELEGRAM_CHAT_ID:process.env.AEGIS_TELEGRAM_CHAT_ID||'',TINGGI_DASAR_CM:Number(process.env.AEGIS_TINGGI_DASAR_CM||30),BATAS_BAHAYA_CM:Number(process.env.AEGIS_BATAS_BAHAYA_CM||14),BATAS_WASPADA_CM:Number(process.env.AEGIS_BATAS_WASPADA_CM||22),ATS_CUTOVER_V:Number(process.env.AEGIS_ATS_CUTOVER_V||7),ATS_RECOVER_V:Number(process.env.AEGIS_ATS_RECOVER_V||8),SERVO_STEP:Number(process.env.AEGIS_SERVO_STEP||15),DEV_PASSWORDS:(process.env.AEGIS_DEV_PASSWORDS||'admin,dev2026,aegis2026').split(','),VIEWER_PASSWORDS:(process.env.AEGIS_VIEWER_PASSWORDS||'tamu,viewer').split(',')};fs.writeFileSync('env.js','window.AEGIS_ENV='+JSON.stringify(cfg)+';');\""
+  }
+}
