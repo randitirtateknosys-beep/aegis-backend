@@ -306,6 +306,7 @@ let lastProcessedTxt = "";
 let lastProcessedAt  = 0;
 let manualTimeout    = null;
 let resumeTimer      = null;
+let ttsWatchdog      = null;
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const recognition = SpeechRecognition ? new SpeechRecognition() : null;
@@ -330,14 +331,18 @@ function updateAIButtonUI() {
         txt.innerText = 'AI SIAGA (PANGGIL "AEGIS")';
     } else {
         btn.classList.remove('listening');
-        txt.innerText = "🔇 VOICE AI OFF";
+        txt.innerText = "🔇 VOICE AI OFF (KLIK AKTIFKAN)";
     }
 }
 
 function startRecognitionSafely() {
     if (!recognition || isSpeakingAI || isTTSSpeaking() || isRecRunning) return;
     if (!handsFreeStandby && !manualListenMode) return;
-    try { recognition.start(); } catch (e) {}
+    try {
+        recognition.start();
+    } catch (e) {
+        console.warn('[AEGIS STT] start skipped:', e.message || e);
+    }
 }
 
 function stopRecognitionSafely() {
@@ -346,7 +351,7 @@ function stopRecognitionSafely() {
     isRecRunning = false;
 }
 
-function scheduleRecognitionResume(delayMs = 1500) {
+function scheduleRecognitionResume(delayMs = 1200) {
     if (resumeTimer) clearTimeout(resumeTimer);
     resumeTimer = setTimeout(() => {
         if (!isSpeakingAI && !isTTSSpeaking() && handsFreeStandby && systemBooted) {
@@ -356,40 +361,63 @@ function scheduleRecognitionResume(delayMs = 1500) {
 }
 
 function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
-    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') return;
+    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+        scheduleRecognitionResume(500);
+        return;
+    }
     try {
         if (resumeTimer) clearTimeout(resumeTimer);
         if (manualTimeout) clearTimeout(manualTimeout);
+        if (ttsWatchdog) clearTimeout(ttsWatchdog);
         manualListenMode = false;
         isSpeakingAI = true;
 
         let teksBersih = bersihkanTeksSuara(teks);
-        let estimasiDurasiMs = Math.max(2800, teksBersih.length * 80);
-        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1800;
+        let estimasiDurasiMs = Math.max(2500, teksBersih.length * 80);
+        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1500;
 
         stopRecognitionSafely();
         window.speechSynthesis.cancel();
+
+        let selesaiDipanggil = false;
+        const selesaiBicara = () => {
+            if (selesaiDipanggil) return;
+            selesaiDipanggil = true;
+            if (ttsWatchdog) { clearTimeout(ttsWatchdog); ttsWatchdog = null; }
+            isSpeakingAI = false;
+            ignoreVoiceUntil = Date.now() + 900;
+            updateAIButtonUI();
+            scheduleRecognitionResume(1000);
+        };
 
         let msg = new SpeechSynthesisUtterance(teksBersih);
         msg.lang = 'id-ID';
         msg.pitch = pitch;
         msg.rate = rate;
-        updateAIButtonUI();
-
-        const selesaiBicara = () => {
-            isSpeakingAI = false;
-            ignoreVoiceUntil = Date.now() + 1500;
-            updateAIButtonUI();
-            scheduleRecognitionResume(1600);
-        };
-
         msg.onend = selesaiBicara;
         msg.onerror = selesaiBicara;
-        window.speechSynthesis.speak(msg);
+        updateAIButtonUI();
+
+        // Jeda singkat agar Chrome tidak membatalkan ucapan baru pasca cancel()
+        setTimeout(() => {
+            try {
+                window.speechSynthesis.speak(msg);
+            } catch (e) {
+                selesaiBicara();
+            }
+        }, 60);
+
+        // Watchdog anti-macet bila event onend Chrome tidak terpanggil
+        ttsWatchdog = setTimeout(() => {
+            if (isSpeakingAI) {
+                try { window.speechSynthesis.cancel(); } catch (e) {}
+                selesaiBicara();
+            }
+        }, estimasiDurasiMs + 2500);
     } catch (e) {
         isSpeakingAI = false;
         updateAIButtonUI();
-        scheduleRecognitionResume(1600);
+        scheduleRecognitionResume(1200);
     }
 }
 
@@ -409,16 +437,19 @@ if (recognition) {
         const rawTranscript = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
         if (!rawTranscript || rawTranscript.length < 2) return;
 
-        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 4000) return;
+        console.log('[AEGIS STT] Terdengar:', rawTranscript);
+        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 3500) return;
 
-        const panggilWakeWord = rawTranscript.includes('aegis') || rawTranscript.includes('ejis') || rawTranscript.includes('agis');
+        const wakeRegex = /\b(aegis|ejis|agis|egis|ajis|edgis|igis|regis|ejes)\b|a\.e\.g\.i\.s/i;
+        const panggilWakeWord = wakeRegex.test(rawTranscript);
         if (!manualListenMode && !panggilWakeWord) return;
 
         lastProcessedTxt = rawTranscript;
         lastProcessedAt  = Date.now();
 
         let sisaKalimat = rawTranscript
-            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|asisten)\b/gi, '')
+            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|egis|ajis|edgis|igis|regis|ejes|asisten)\b/gi, '')
+            .replace(/a\.e\.g\.i\.s/gi, '')
             .trim();
 
         if (panggilWakeWord && sisaKalimat.length < 3) {
@@ -574,26 +605,69 @@ if (recognition) {
             playVoiceCommandBeep();
             addLog('AI', `Suara Keluar: "${jawaban}"`);
             setTimeout(() => { bicaraAI(jawaban); }, 180);
+        } else if (manualListenMode) {
+            addLog('AI', `Terdengar "${rawTranscript}" (perintah belum dikenali).`);
         }
     };
 
     recognition.onend = function() {
         isRecRunning = false;
         updateAIButtonUI();
-        scheduleRecognitionResume(1200);
+        scheduleRecognitionResume(1000);
     };
 
     recognition.onerror = function(e) {
         isRecRunning = false;
+        console.warn('[AEGIS STT] Error:', e.error);
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
             handsFreeStandby = false;
             manualListenMode = false;
             updateAIButtonUI();
+            addLog('ERR', 'Izin mikrofon diblokir browser. Izinkan Microphone di situs ini lalu klik tombol Voice AI.');
             return;
         }
-        scheduleRecognitionResume(2000);
+        if (e.error === 'audio-capture') {
+            addLog('ERR', 'Mikrofon tidak terdeteksi pada perangkat.');
+        }
+        scheduleRecognitionResume(1800);
     };
 }
+
+window.toggleVoiceAI = function() {
+    if (!recognition) {
+        alert("Browser Anda belum mendukung fitur suara Web Speech API. Gunakan Google Chrome atau Edge.");
+        return;
+    }
+
+    if (isSpeakingAI || isTTSSpeaking()) {
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
+        if (ttsWatchdog) { clearTimeout(ttsWatchdog); ttsWatchdog = null; }
+        isSpeakingAI = false;
+        manualListenMode = false;
+        ignoreVoiceUntil = 0;
+        updateAIButtonUI();
+        scheduleRecognitionResume(600);
+        return;
+    }
+
+    if (!manualListenMode) {
+        manualListenMode = true;
+        handsFreeStandby = true;
+        ignoreVoiceUntil = 0;
+        playVoiceCommandBeep();
+        updateAIButtonUI();
+        startRecognitionSafely();
+        if (manualTimeout) clearTimeout(manualTimeout);
+        manualTimeout = setTimeout(() => {
+            manualListenMode = false;
+            updateAIButtonUI();
+        }, 8000);
+    } else {
+        manualListenMode = false;
+        if (manualTimeout) clearTimeout(manualTimeout);
+        updateAIButtonUI();
+    }
+};
 
 window.toggleVoiceAI = function() {
     if (!recognition) {
