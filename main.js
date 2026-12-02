@@ -45,12 +45,12 @@ function bersihkanIP(raw) {
 function getWaterHeightCm(item) {
     if (!item) return 0;
     if (item.water_height_cm !== undefined && item.water_height_cm !== null) {
-        return Number(item.water_height_cm);
+        return Math.max(0, Math.min(TINGGI_DASAR_CM, Number(item.water_height_cm)));
     }
     if (item.distance_cm !== undefined && Number(item.distance_cm) <= TINGGI_DASAR_CM + 0.5) {
-        return Math.max(0, Number((TINGGI_DASAR_CM - Number(item.distance_cm)).toFixed(1)));
+        return Math.max(0, Math.min(TINGGI_DASAR_CM, Number((TINGGI_DASAR_CM - Number(item.distance_cm)).toFixed(1))));
     }
-    return Number(item.water_level ?? 0);
+    return Math.max(0, Math.min(TINGGI_DASAR_CM, Number(item.water_level ?? 0)));
 }
 
 function getWaterPct(item, heightCm) {
@@ -142,7 +142,7 @@ window.sendTelegramNotification = function(pesan) {
     })
     .then(res => res.json())
     .then(data => {
-        if (data.ok) addLog('NET', '📲 Notifikasi Telegram terkirim ke HP.');
+        if (data.ok) addLog('NET', 'Notifikasi Telegram terkirim ke HP.');
         else addLog('ERR', 'Gagal mengirim notifikasi Telegram.');
     })
     .catch(() => addLog('ERR', 'Koneksi ke API Telegram terputus.'));
@@ -155,27 +155,44 @@ function kirimKontrolLokalOpsional(pathQuery) {
 }
 
 // ================= AUDIO SYNTHESIZER & BEEP KONFIRMASI HALUS =================
-const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+let audioCtx = null;
+function getAudioContext() {
+    if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+}
+
 function playBeep(freq = 800, type = 'sine', duration = 0.1, vol = 0.05) {
     try {
-        if (audioCtx.state === 'suspended') audioCtx.resume();
-        let osc1 = audioCtx.createOscillator();
-        let osc2 = audioCtx.createOscillator();
-        let gain = audioCtx.createGain();
+        const ctxAudio = getAudioContext();
+        if (!ctxAudio) return;
+        let osc1 = ctxAudio.createOscillator();
+        let osc2 = ctxAudio.createOscillator();
+        let gain = ctxAudio.createGain();
         osc1.type = type;
-        osc1.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        osc1.frequency.setValueAtTime(freq, ctxAudio.currentTime);
         osc2.type = 'triangle';
-        osc2.frequency.setValueAtTime(freq * 1.5, audioCtx.currentTime);
-        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration);
+        osc2.frequency.setValueAtTime(freq * 1.5, ctxAudio.currentTime);
+        gain.gain.setValueAtTime(vol, ctxAudio.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.00001, ctxAudio.currentTime + duration);
         osc1.connect(gain);
         osc2.connect(gain);
-        gain.connect(audioCtx.destination);
+        gain.connect(ctxAudio.destination);
         osc1.start();
         osc2.start();
-        osc1.stop(audioCtx.currentTime + duration);
-        osc2.stop(audioCtx.currentTime + duration);
+        osc1.stop(ctxAudio.currentTime + duration);
+        osc2.stop(ctxAudio.currentTime + duration);
     } catch (e) {}
+}
+
+function playVoiceCommandBeep() {
+    playBeep(880, 'sine', 0.08, 0.04);
+    setTimeout(() => { playBeep(1320, 'sine', 0.12, 0.05); }, 90);
 }
 
 function formatAngkaSuara(nilai) {
@@ -208,7 +225,7 @@ function addLog(tipe, pesan) {
     let term = document.getElementById('terminalLog');
     if (!term) return;
     let time = new Date().toLocaleTimeString('id-ID', { hour12: false });
-    let clr = tipe === 'ERR' ? '#ef4444' : (tipe === 'AI' ? '#38bdf8' : (tipe === 'NET' ? '#22c55e' : (tipe === 'CMD' ? '#f59e0b' : '#38bdf8')));
+    let clr = tipe === 'ERR' ? '#ef4444' : (tipe === 'AI' ? '#c084fc' : (tipe === 'NET' ? '#10b981' : (tipe === 'CMD' ? '#facc15' : '#38bdf8')));
 
     const line = document.createElement('div');
     line.className = 'terminal-line';
@@ -222,7 +239,7 @@ function addLog(tipe, pesan) {
     spanType.textContent = `[${tipe}]`;
 
     const spanMsg = document.createElement('span');
-    spanMsg.style.color = 'var(--terminal-text)';
+    spanMsg.style.color = 'var(--text-main)';
     spanMsg.textContent = pesan;
 
     line.append(spanTime, spanType, spanMsg);
@@ -270,297 +287,323 @@ function buatAnalisaSituasiLengkap() {
     return `${kesimpulan} Sistem berjalan pada ${modeKalimat}. Tinggi air ${air} sentimeter atau ${pct} persen dan tren air ${trenKalimat}. Cuaca ${cuaca} dengan suhu ${suhu} derajat celcius. ${mitigasiKalimat} ${dayaKalimat}`;
 }
 
-// ================= 1. ASISTEN AI KONTROL (TANPA WAKE-WORD MIC / AUTO-LISTEN) =================
-let aiVoiceEnabled = true;
+// ================= 1. SISTEM VOICE AI ANTI-LOOPING =================
+let handsFreeStandby = true;
+let manualListenMode = false;
+let isSpeakingAI     = false;
+let isRecRunning     = false;
+let ignoreVoiceUntil = 0;
+let lastProcessedTxt = "";
+let lastProcessedAt  = 0;
+let manualTimeout    = null;
+let resumeTimer      = null;
+
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const recognition = SpeechRecognition ? new SpeechRecognition() : null;
 
 function updateAIButtonUI() {
     const btn = document.getElementById('btn-ai');
     const txt = document.getElementById('ai-text');
-    const badge = document.getElementById('ai-voice-out-badge');
-    if (btn && txt) {
+    if (!btn || !txt) return;
+
+    if (isSpeakingAI) {
+        btn.classList.add('listening');
+        txt.innerText = "AI BERBICARA (KLIK UNTUK STOP)";
+    } else if (manualListenMode) {
+        btn.classList.add('listening');
+        txt.innerText = "SILAKAN UCAPKAN PERINTAH...";
+    } else if (handsFreeStandby) {
         btn.classList.remove('listening');
-        txt.innerText = "ASISTEN AI KONTROL";
-    }
-    if (badge) {
-        badge.innerText = aiVoiceEnabled ? "🔊 SUARA: AKTIF" : "🔇 SUARA: MUTE";
+        txt.innerText = 'AI SIAGA (PANGGIL "AEGIS")';
+    } else {
+        btn.classList.remove('listening');
+        txt.innerText = "VOICE AI OFF";
     }
 }
 
-function bicaraAI(teks, pitch = 1.02, rate = 1.0) {
-    if (!aiVoiceEnabled || !teks) return;
+function startRecognitionSafely() {
+    if (!recognition || isSpeakingAI || window.speechSynthesis.speaking || isRecRunning) return;
+    if (!handsFreeStandby && !manualListenMode) return;
+    try { recognition.start(); } catch (e) {}
+}
+
+function stopRecognitionSafely() {
+    if (!recognition) return;
+    try { recognition.abort(); } catch (e) {}
+    isRecRunning = false;
+}
+
+function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
     try {
-        window.speechSynthesis.cancel();
+        if (resumeTimer) clearTimeout(resumeTimer);
+        if (manualTimeout) clearTimeout(manualTimeout);
+        manualListenMode = false;
+        isSpeakingAI = true;
+
         let teksBersih = bersihkanTeksSuara(teks);
+        let estimasiDurasiMs = Math.max(2800, teksBersih.length * 80);
+        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1800;
+
+        stopRecognitionSafely();
+        window.speechSynthesis.cancel();
+
         let msg = new SpeechSynthesisUtterance(teksBersih);
         msg.lang = 'id-ID';
         msg.pitch = pitch;
         msg.rate = rate;
+        updateAIButtonUI();
+
+        const selesaiBicara = () => {
+            isSpeakingAI = false;
+            ignoreVoiceUntil = Date.now() + 1500;
+            updateAIButtonUI();
+            if (handsFreeStandby && systemBooted) {
+                resumeTimer = setTimeout(() => { startRecognitionSafely(); }, 1600);
+            }
+        };
+
+        msg.onend = selesaiBicara;
+        msg.onerror = selesaiBicara;
         window.speechSynthesis.speak(msg);
-    } catch (e) {}
+    } catch (e) {
+        isSpeakingAI = false;
+        updateAIButtonUI();
+    }
 }
 
-window.toggleVoiceOutput = function() {
-    aiVoiceEnabled = !aiVoiceEnabled;
-    if (!aiVoiceEnabled && window.speechSynthesis) {
+if (recognition) {
+    recognition.lang = 'id-ID';
+    recognition.continuous = true;
+    recognition.interimResults = false;
+
+    recognition.onstart = function() {
+        isRecRunning = true;
+        updateAIButtonUI();
+    };
+
+    recognition.onresult = function(e) {
+        if (isSpeakingAI || window.speechSynthesis.speaking || Date.now() < ignoreVoiceUntil) return;
+
+        const rawTranscript = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
+        if (!rawTranscript || rawTranscript.length < 2) return;
+
+        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 4000) return;
+
+        const panggilWakeWord = rawTranscript.includes('aegis') || rawTranscript.includes('ejis') || rawTranscript.includes('agis');
+        if (!manualListenMode && !panggilWakeWord) return;
+
+        lastProcessedTxt = rawTranscript;
+        lastProcessedAt  = Date.now();
+
+        let sisaKalimat = rawTranscript
+            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|asisten)\b/gi, '')
+            .trim();
+
+        if (panggilWakeWord && sisaKalimat.length < 3) {
+            playVoiceCommandBeep();
+            addLog('AI', 'Panggilan "Aegis" aktif — silakan ucapkan perintah (8 detik)...');
+            manualListenMode = true;
+            updateAIButtonUI();
+            if (manualTimeout) clearTimeout(manualTimeout);
+            manualTimeout = setTimeout(() => {
+                manualListenMode = false;
+                updateAIButtonUI();
+            }, 8000);
+            return;
+        }
+
+        const perintah = sisaKalimat || rawTranscript;
+        let jawaban = "";
+
+        if (perintah.includes('situasi') || perintah.includes('kondisi') || perintah.includes('laporan') || perintah.includes('analisa') || perintah.includes('semua')) {
+            jawaban = buatAnalisaSituasiLengkap();
+        }
+        else if (perintah.includes('mode manual') || perintah.includes('sistem manual')) {
+            if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengubah mode sistem.";
+            else { window.toggleSystemMode(false); jawaban = "Sistem dialihkan ke mode kendali manual."; }
+        } else if (perintah.includes('mode sensor') || perintah.includes('sistem otomatis')) {
+            if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengubah mode sistem.";
+            else { window.toggleSystemMode(true); jawaban = "Sistem dialihkan ke mode otomatis sensor."; }
+        }
+        else if (perintah.includes('kamera lokal') || perintah.includes('mode lokal')) {
+            window.toggleCamMode(true);
+            jawaban = "Mencoba beralih ke kamera mode lokal.";
+        } else if (perintah.includes('kamera cloud') || perintah.includes('mode cloud')) {
+            window.toggleCamMode(false);
+            jawaban = "Kamera dialihkan ke mode cloud Firebase.";
+        }
+        else if (perintah.includes('mulai patroli') || perintah.includes('aktifkan patroli') || perintah.includes('patroli kamera') || perintah.includes('patroli otomatis') || perintah.includes('patroli nyala')) {
+            if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengaktifkan patroli kamera.";
+            else { window.toggleAutoSweep(true); jawaban = "Siap. Patroli otomatis servo kamera diaktifkan."; }
+        } else if (perintah.includes('hentikan patroli') || perintah.includes('matikan patroli') || perintah.includes('stop patroli') || perintah.includes('patroli mati')) {
+            if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat menghentikan patroli kamera.";
+            else { window.toggleAutoSweep(false); jawaban = "Siap. Patroli otomatis kamera telah dihentikan."; }
+        }
+        else if (perintah.includes('nyalakan pompa') || perintah.includes('hidupkan pompa') || perintah.includes('aktifkan pompa') || perintah.includes('pompa nyala') || perintah.includes('pompa on')) {
+            if (userRole !== 'developer') jawaban = "Maaf, akses ditolak. Hanya Developer yang dapat menyalakan pompa penguras.";
+            else {
+                window.setRelayChannel(1, true);
+                jawaban = "Siap. Menyalakan pompa penguras air pada jalur satu sekarang.";
+            }
+        } else if (perintah.includes('matikan pompa') || perintah.includes('hentikan pompa') || perintah.includes('pompa mati') || perintah.includes('pompa off')) {
+            if (userRole !== 'developer') jawaban = "Maaf, akses ditolak. Hanya Developer yang dapat mematikan pompa penguras.";
+            else {
+                window.setRelayChannel(1, false);
+                jawaban = "Siap. Perintah mematikan pompa penguras air telah dikirim.";
+            }
+        }
+        else if (perintah.includes('adaptor') || perintah.includes('cas listrik') || perintah.includes('charger')) {
+            if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengubah sumber pengisian daya.";
+            else {
+                window.setATSMode(false);
+                window.toggleChargeMode('ADAPTOR');
+                jawaban = "Siap. Mengalihkan jalur pengisian daya baterai ke mode Adaptor D C.";
+            }
+        } else if (perintah.includes('mode solar') || perintah.includes('panel surya') || perintah.includes('pakai solar') || perintah.includes('ganti ke solar') || perintah.includes('tenaga surya')) {
+            if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengubah sumber pengisian daya.";
+            else {
+                window.toggleChargeMode('SOLAR');
+                jawaban = "Siap. Mengalihkan jalur pengisian daya baterai ke mode Solar Panel.";
+            }
+        } else if (perintah.includes('mode otomatis') || perintah.includes('ats otomatis')) {
+            if (userRole !== 'developer') jawaban = "Maaf, hanya Developer yang dapat mengatur sistem A T S.";
+            else { window.setATSMode(true); jawaban = "Mode Smart A T S otomatis diaktifkan."; }
+        }
+        else if (perintah.includes('menu daya') || perintah.includes('grafik daya') || perintah.includes('halaman daya')) {
+            window.switchSubMenu('power'); jawaban = "Membuka tampilan telemetri daya dan Smart A T S.";
+        } else if (perintah.includes('menu database') || perintah.includes('menu riwayat') || perintah.includes('tabel penuh')) {
+            window.switchSubMenu('logs'); jawaban = "Membuka tampilan database riwayat lengkap.";
+        } else if (perintah.includes('menu utama') || perintah.includes('dashboard utama') || perintah.includes('overview')) {
+            window.switchSubMenu('overview'); jawaban = "Kembali ke tampilan dashboard utama.";
+        }
+        else if (perintah.includes('kamera kiri') || perintah.includes('geser kiri')) {
+            window.moveCam('left'); jawaban = "Menggerakkan kamera ke kiri.";
+        } else if (perintah.includes('kamera kanan') || perintah.includes('geser kanan')) {
+            window.moveCam('right'); jawaban = "Menggerakkan kamera ke kanan.";
+        } else if (perintah.includes('kamera atas') || perintah.includes('arah atas')) {
+            window.moveCam('up'); jawaban = "Menggerakkan kamera ke atas.";
+        } else if (perintah.includes('kamera bawah') || perintah.includes('arah bawah')) {
+            window.moveCam('down'); jawaban = "Menggerakkan kamera ke bawah.";
+        } else if (perintah.includes('kamera tengah') || perintah.includes('reset kamera')) {
+            window.moveCam('center'); jawaban = "Mengembalikan posisi kamera ke tengah.";
+        }
+        else if (perintah.includes('telegram') || perintah.includes('kirim pesan')) {
+            let sV = document.getElementById('top-solar-v')?.innerText || '0.00';
+            let bV = document.getElementById('top-batt-v')?.innerText || '0.00';
+            window.sendTelegramNotification(
+                `[LAPORAN VOICE AI A.E.G.I.S]\n` +
+                `Mode Sistem: ${isAutoSensorMode ? 'AUTO SENSOR' : 'MANUAL'}\n` +
+                `Status: ${currentStatus}\n` +
+                `Tinggi Air: ${currentWaterHeightCm.toFixed(1)} cm (${currentWaterPct.toFixed(1)}%)\n` +
+                `Pompa (CH1): ${actualPumpActive ? 'MENYALA' : 'STANDBY'}\n` +
+                `Solar: ${sV} V | Baterai: ${bV} V\n` +
+                `Mode Charge (CH4): ${relayCH4_Charge}`
+            );
+            jawaban = "Siap. Laporan situasi lengkap telah dikirimkan ke Telegram Anda.";
+        }
+        else if (perintah.includes('nyalakan lampu waspada') || perintah.includes('hidupkan lampu waspada')) {
+            if (userRole === 'developer') { window.setRelayChannel(3, true); jawaban = "Lampu oranye tanda waspada telah dinyalakan."; }
+            else jawaban = "Akses kontrol lampu hanya untuk Developer.";
+        } else if (perintah.includes('matikan lampu waspada')) {
+            if (userRole === 'developer') { window.setRelayChannel(3, false); jawaban = "Lampu oranye tanda waspada telah dimatikan."; }
+            else jawaban = "Akses kontrol lampu hanya untuk Developer.";
+        } else if (perintah.includes('matikan alarm') || perintah.includes('hentikan alarm')) {
+            if (userRole === 'developer') { window.setRelayChannel(2, false); jawaban = "Alarm peringatan telah dimatikan."; }
+            else jawaban = "Akses kontrol alarm hanya untuk Developer.";
+        } else if (perintah.includes('flash') || perintah.includes('lampu kamera')) {
+            if (userRole === 'developer') {
+                if (perintah.includes('mati')) window.toggleFlashLED('flash_off');
+                else if (perintah.includes('nyala') || perintah.includes('hidup')) window.toggleFlashLED('flash_on');
+                else window.toggleFlashLED('flash');
+                jawaban = "Mengubah status lampu flash kamera pemantau.";
+            } else jawaban = "Akses lampu flash kamera hanya untuk Developer.";
+        }
+        else if (perintah.includes('air') || perintah.includes('banjir') || perintah.includes('siaga')) {
+            jawaban = `Tinggi genangan air saat ini ${formatAngkaSuara(currentWaterHeightCm)} sentimeter atau ${formatAngkaSuara(currentWaterPct)} persen dengan status lingkungan ${currentStatus}. Prediksi selanjutnya ${formatAngkaSuara(currentNextPred)} sentimeter.`;
+        } else if (perintah.includes('cuaca')) {
+            jawaban = `Pemindaian cuaca di Kalideres saat ini menunjukkan kondisi ${document.getElementById('teks-cuaca')?.innerText || 'cerah'} dengan suhu ${formatAngkaSuara(document.getElementById('teks-suhu')?.innerText || 28)} derajat celcius.`;
+        } else if (perintah.includes('pompa') || perintah.includes('flow') || perintah.includes('debit')) {
+            jawaban = `Pompa penguras berstatus ${actualPumpActive ? 'menyala aktif' : 'siaga'} dengan debit aliran ${formatAngkaSuara(document.getElementById('yf-flowrate')?.innerText || 0)} liter per menit.`;
+        } else if (perintah.includes('suhu')) {
+            jawaban = `Suhu lingkungan saat ini berada di angka ${formatAngkaSuara(document.getElementById('teks-suhu')?.innerText || 28)} derajat celcius.`;
+        } else if (perintah.includes('solar')) {
+            let sV = formatAngkaSuara(document.getElementById('top-solar-v')?.innerText || 0);
+            let sI = formatAngkaSuara(document.getElementById('top-solar-i')?.innerText || 0);
+            jawaban = `Tegangan panel surya saat ini ${sV} volt dengan arus ${sI} miliampere.`;
+        } else if (perintah.includes('baterai') || perintah.includes('aki') || perintah.includes('daya') || perintah.includes('tegangan')) {
+            let bV   = formatAngkaSuara(document.getElementById('top-batt-v')?.innerText || 0);
+            let bI   = formatAngkaSuara(document.getElementById('top-batt-i')?.innerText || 0);
+            let bPct = (document.getElementById('top-batt-pct')?.innerText || '0%').replace('%', ' persen');
+            jawaban = `Tegangan baterai saat ini ${bV} volt dengan arus ${bI} miliampere dan kapasitas ${bPct}. Sumber pengisian aktif menggunakan ${relayCH4_Charge}.`;
+        } else if (perintah.includes('sinyal') || perintah.includes('lora')) {
+            let rssiTxt = latestLoRaRSSI !== null ? `${latestLoRaRSSI} dBm dengan rasio sinyal ${formatAngkaSuara(latestLoRaSNR)} desibel` : "belum menerima paket dari gateway LoRa";
+            jawaban = `Kekuatan sinyal radio LoRa terpantau ${rssiTxt}.`;
+        }
+
+        if (jawaban !== "") {
+            if (manualTimeout) clearTimeout(manualTimeout);
+            manualListenMode = false;
+            addLog('AI', `Suara Masuk: "${rawTranscript}"`);
+            playVoiceCommandBeep();
+            addLog('AI', `Suara Keluar: "${jawaban}"`);
+            setTimeout(() => { bicaraAI(jawaban); }, 180);
+        }
+    };
+
+    recognition.onend = function() {
+        isRecRunning = false;
+        updateAIButtonUI();
+        if (!isSpeakingAI && !window.speechSynthesis.speaking && handsFreeStandby && systemBooted) {
+            setTimeout(() => { startRecognitionSafely(); }, 1200);
+        }
+    };
+
+    recognition.onerror = function(e) {
+        isRecRunning = false;
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+            handsFreeStandby = false;
+            manualListenMode = false;
+            updateAIButtonUI();
+            return;
+        }
+        if (!isSpeakingAI && handsFreeStandby && systemBooted) {
+            setTimeout(() => { startRecognitionSafely(); }, 2000);
+        }
+    };
+}
+
+window.toggleVoiceAI = function() {
+    if (!recognition) {
+        alert("Browser Anda belum mendukung fitur suara Web Speech API. Gunakan Google Chrome atau Edge.");
+        return;
+    }
+
+    if (isSpeakingAI || window.speechSynthesis.speaking) {
         window.speechSynthesis.cancel();
-    }
-    updateAIButtonUI();
-};
-
-window.openAICommandDrawer = function() {
-    const panel = document.getElementById('ai-assistant-panel');
-    if (!panel) return;
-    panel.style.display = (panel.style.display === 'none' || !panel.style.display) ? 'block' : 'none';
-    if (panel.style.display === 'block') {
-        setTimeout(() => { document.getElementById('ai-command-input')?.focus(); }, 60);
-    }
-};
-
-window.closeAICommandDrawer = function() {
-    const panel = document.getElementById('ai-assistant-panel');
-    if (panel) panel.style.display = 'none';
-};
-
-function eksekusiPerintahSimulasiAirAI(perintah) {
-    if (userRole !== 'developer') {
-        return "Akses ditolak: hanya Developer yang dapat menjalankan simulasi level air.";
+        isSpeakingAI = false;
+        manualListenMode = false;
+        ignoreVoiceUntil = Date.now() + 1000;
+        updateAIButtonUI();
+        return;
     }
 
-    if (perintah.includes('simulasi aman') || perintah.includes('air aman')) {
-        window.pushSimData(4);
-        return "Simulasi tinggi air 4.0 cm (status AMAN) telah dikirimkan ke sistem.";
-    }
-    if (perintah.includes('simulasi waspada') || perintah.includes('air waspada')) {
-        window.pushSimData(12);
-        return "Simulasi tinggi air 12.0 cm (status WASPADA) telah dikirimkan ke sistem.";
-    }
-    if (perintah.includes('simulasi bahaya') || perintah.includes('air bahaya')) {
-        window.pushSimData(22);
-        return "Simulasi tinggi air 22.0 cm (status BAHAYA) telah dikirimkan ke sistem.";
-    }
-
-    const cocokAngka = perintah.match(/(?:simulasi|level air|tinggi air|air)\s*(?:ke|di|=)?\s*(\d+(?:[.,]\d+)?)\s*(?:cm)?/i);
-    if (cocokAngka && cocokAngka[1]) {
-        const nilaiCm = Math.max(0, Math.min(TINGGI_DASAR_CM, Number(cocokAngka[1].replace(',', '.'))));
-        if (!isNaN(nilaiCm)) {
-            window.pushSimData(nilaiCm);
-            return `Simulasi tinggi air ${nilaiCm.toFixed(1)} cm (dasar ${TINGGI_DASAR_CM.toFixed(0)} cm) telah dikirimkan ke sistem.`;
-        }
-    }
-
-    return null;
-}
-
-function eksekusiPerintahZoomAI(perintah) {
-    if (perintah.includes('zoom in') || perintah.includes('perbesar') || perintah.includes('kamera dekat')) {
-        window.adjustZoom(0.2);
-        return `Zoom kamera diperbesar menjadi ${currentCamZoom.toFixed(1)}x.`;
-    }
-    if (perintah.includes('zoom out') || perintah.includes('perkecil') || perintah.includes('kamera jauh')) {
-        window.adjustZoom(-0.2);
-        return `Zoom kamera diperkecil menjadi ${currentCamZoom.toFixed(1)}x.`;
-    }
-    if (perintah.includes('reset zoom') || perintah.includes('zoom normal') || perintah.includes('zoom 1x') || perintah.includes('zoom 1.0x')) {
-        window.resetZoom();
-        return "Zoom kamera dikembalikan ke normal (1.0x).";
-    }
-
-    const cocokZoom = perintah.match(/zoom\s*(?:ke|di|=)?\s*(\d+(?:[.,]\d+)?)\s*x?/i);
-    if (cocokZoom && cocokZoom[1]) {
-        const targetZoom = Math.min(3.0, Math.max(0.5, Number(cocokZoom[1].replace(',', '.'))));
-        if (!isNaN(targetZoom)) {
-            currentCamZoom = Number(targetZoom.toFixed(1));
-            const camEl = document.getElementById('espcam-stream');
-            if (camEl) camEl.style.transform = `scale(${currentCamZoom})`;
-            setText('cam-zoom-label', `${currentCamZoom.toFixed(1)}x`);
-            addLog('CAM', `🔍 Zoom kamera diatur ke ${currentCamZoom.toFixed(1)}x via Asisten AI.`);
-            return `Zoom kamera diatur ke ${currentCamZoom.toFixed(1)}x.`;
-        }
-    }
-
-    return null;
-}
-
-function eksekusiPerintahLaporanAI(perintah) {
-    if (perintah.includes('export csv') || perintah.includes('unduh csv') || perintah.includes('download csv') || perintah.includes('laporan csv')) {
-        if (!globalHistory.length) {
-            return "Belum ada data riwayat telemetri untuk diunduh ke format CSV.";
-        }
-        window.downloadCSV();
-        addLog('SYS', '💾 Ekspor laporan CSV dijalankan via Asisten AI.');
-        return "File laporan telemetri CSV sedang diunduh.";
-    }
-
-    if (perintah.includes('cetak pdf') || perintah.includes('export pdf') || perintah.includes('unduh pdf') || perintah.includes('download pdf') || perintah.includes('laporan pdf')) {
-        window.generatePDF();
-        addLog('SYS', '📄 Ekspor laporan PDF dijalankan via Asisten AI.');
-        return "Proses pembuatan laporan PDF sedang dijalankan.";
-    }
-
-    return null;
-}
-
-function prosesPerintahAI(rawInput) {
-    const perintah = String(rawInput || '').toLowerCase().trim();
-    if (!perintah) return "Masukkan perintah kontrol atau ketik 'laporan situasi'.";
-
-    const hasilSimulasi = eksekusiPerintahSimulasiAirAI(perintah);
-    if (hasilSimulasi) {
-        setText('ai-response-box', hasilSimulasi);
-        addLog('AI', `Perintah: "${rawInput}" -> ${hasilSimulasi}`);
-        if (aiVoiceEnabled) bicaraAI(hasilSimulasi);
-        return hasilSimulasi;
-    }
-
-    const hasilZoom = eksekusiPerintahZoomAI(perintah);
-    if (hasilZoom) {
-        setText('ai-response-box', hasilZoom);
-        addLog('AI', `Perintah: "${rawInput}" -> ${hasilZoom}`);
-        if (aiVoiceEnabled) bicaraAI(hasilZoom);
-        return hasilZoom;
-    }
-
-    const hasilLaporan = eksekusiPerintahLaporanAI(perintah);
-    if (hasilLaporan) {
-        setText('ai-response-box', hasilLaporan);
-        addLog('AI', `Perintah: "${rawInput}" -> ${hasilLaporan}`);
-        if (aiVoiceEnabled) bicaraAI(hasilLaporan);
-        return hasilLaporan;
-    }
-
-    let jawaban = "";
-    // ... lanjutkan logika if (perintah.includes('situasi') ...) yang sudah ada ...
-
-    if (perintah.includes('situasi') || perintah.includes('kondisi') || perintah.includes('laporan') || perintah.includes('analisa') || perintah.includes('semua')) {
-        jawaban = buatAnalisaSituasiLengkap();
-    } else if (perintah.includes('mode manual') || perintah.includes('sistem manual')) {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat mengubah mode sistem.";
-        else { window.toggleSystemMode(false); jawaban = "Sistem dialihkan ke mode kendali manual."; }
-    } else if (perintah.includes('mode sensor') || perintah.includes('sistem otomatis')) {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat mengubah mode sistem.";
-        else { window.toggleSystemMode(true); jawaban = "Sistem dialihkan ke mode otomatis sensor."; }
-    } else if (perintah.includes('kamera lokal') || perintah.includes('mode lokal')) {
-        window.toggleCamMode(true);
-        jawaban = "Mencoba beralih ke kamera mode lokal.";
-    } else if (perintah.includes('kamera cloud') || perintah.includes('mode cloud')) {
-        window.toggleCamMode(false);
-        jawaban = "Kamera dialihkan ke mode cloud Firebase.";
-    } else if (perintah.includes('mulai patroli') || perintah.includes('aktifkan patroli') || perintah.includes('patroli kamera') || perintah.includes('patroli otomatis') || perintah.includes('patroli nyala') || perintah === 'patroli on') {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat mengaktifkan patroli kamera.";
-        else { window.toggleAutoSweep(true); jawaban = "Patroli otomatis servo kamera diaktifkan."; }
-    } else if (perintah.includes('hentikan patroli') || perintah.includes('matikan patroli') || perintah.includes('stop patroli') || perintah.includes('patroli mati') || perintah === 'patroli off') {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat menghentikan patroli kamera.";
-        else { window.toggleAutoSweep(false); jawaban = "Patroli otomatis kamera telah dihentikan."; }
-    } else if (perintah.includes('nyalakan pompa') || perintah.includes('hidupkan pompa') || perintah.includes('aktifkan pompa') || perintah.includes('pompa nyala') || perintah.includes('pompa on')) {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat menyalakan pompa penguras.";
-        else { window.setRelayChannel(1, true); jawaban = "Perintah menyalakan pompa penguras (CH1) telah dikirim."; }
-    } else if (perintah.includes('matikan pompa') || perintah.includes('hentikan pompa') || perintah.includes('pompa mati') || perintah.includes('pompa off')) {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat mematikan pompa penguras.";
-        else { window.setRelayChannel(1, false); jawaban = "Perintah mematikan pompa penguras (CH1) telah dikirim."; }
-    } else if (perintah.includes('adaptor') || perintah.includes('cas listrik') || perintah.includes('charger')) {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat mengubah sumber pengisian daya.";
-        else {
-            window.setATSMode(false);
-            window.toggleChargeMode('ADAPTOR');
-            jawaban = "Jalur pengisian daya baterai dialihkan ke mode Adaptor DC (CH4).";
-        }
-    } else if (perintah.includes('mode solar') || perintah.includes('panel surya') || perintah.includes('pakai solar') || perintah.includes('ganti ke solar') || perintah.includes('tenaga surya')) {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat mengubah sumber pengisian daya.";
-        else { window.toggleChargeMode('SOLAR'); jawaban = "Jalur pengisian daya baterai dialihkan ke mode Solar Panel (CH4)."; }
-    } else if (perintah.includes('mode otomatis') || perintah.includes('ats otomatis')) {
-        if (userRole !== 'developer') jawaban = "Akses ditolak: hanya Developer yang dapat mengatur sistem ATS.";
-        else { window.setATSMode(true); jawaban = "Mode Smart ATS otomatis diaktifkan."; }
-    } else if (perintah.includes('menu daya') || perintah.includes('grafik daya') || perintah.includes('halaman daya')) {
-        window.switchSubMenu('power'); jawaban = "Membuka tab Telemetri Daya dan Smart ATS.";
-    } else if (perintah.includes('menu database') || perintah.includes('menu riwayat') || perintah.includes('tabel penuh')) {
-        window.switchSubMenu('logs'); jawaban = "Membuka tab Database Riwayat Lengkap.";
-    } else if (perintah.includes('menu utama') || perintah.includes('dashboard utama') || perintah.includes('overview')) {
-        window.switchSubMenu('overview'); jawaban = "Kembali ke tab Overview Utama.";
-    } else if (perintah.includes('kamera kiri') || perintah.includes('geser kiri')) {
-        window.moveCam('left'); jawaban = "Menggerakkan servo kamera ke kiri.";
-    } else if (perintah.includes('kamera kanan') || perintah.includes('geser kanan')) {
-        window.moveCam('right'); jawaban = "Menggerakkan servo kamera ke kanan.";
-    } else if (perintah.includes('kamera atas') || perintah.includes('arah atas')) {
-        window.moveCam('up'); jawaban = "Menggerakkan servo kamera ke atas.";
-    } else if (perintah.includes('kamera bawah') || perintah.includes('arah bawah')) {
-        window.moveCam('down'); jawaban = "Menggerakkan servo kamera ke bawah.";
-    } else if (perintah.includes('kamera tengah') || perintah.includes('reset kamera')) {
-        window.moveCam('center'); jawaban = "Mengembalikan posisi servo kamera ke tengah (90°).";
-    } else if (perintah.includes('telegram') || perintah.includes('kirim pesan')) {
-        let sV = document.getElementById('top-solar-v')?.innerText || '0.00';
-        let bV = document.getElementById('top-batt-v')?.innerText || '0.00';
-        window.sendTelegramNotification(
-            `📡 [LAPORAN ASISTEN AI A.E.G.I.S]\n` +
-            `Mode Sistem: ${isAutoSensorMode ? 'AUTO SENSOR' : 'MANUAL'}\n` +
-            `Status: ${currentStatus}\n` +
-            `Tinggi Air: ${currentWaterHeightCm.toFixed(1)} cm (${currentWaterPct.toFixed(1)}%)\n` +
-            `Pompa (CH1): ${actualPumpActive ? 'MENYALA' : 'STANDBY'}\n` +
-            `Solar: ${sV} V | Baterai: ${bV} V\n` +
-            `Mode Charge (CH4): ${relayCH4_Charge}`
-        );
-        jawaban = "Laporan situasi terkini telah dikirimkan ke Telegram.";
-    } else if (perintah.includes('nyalakan lampu waspada') || perintah.includes('hidupkan lampu waspada')) {
-        if (userRole === 'developer') { window.setRelayChannel(3, true); jawaban = "Lampu oranye tanda waspada (CH3) dinyalakan."; }
-        else jawaban = "Akses kontrol lampu hanya untuk Developer.";
-    } else if (perintah.includes('matikan lampu waspada')) {
-        if (userRole === 'developer') { window.setRelayChannel(3, false); jawaban = "Lampu oranye tanda waspada (CH3) dimatikan."; }
-        else jawaban = "Akses kontrol lampu hanya untuk Developer.";
-    } else if (perintah.includes('matikan alarm') || perintah.includes('hentikan alarm')) {
-        if (userRole === 'developer') { window.setRelayChannel(2, false); jawaban = "Alarm peringatan (CH2) dimatikan."; }
-        else jawaban = "Akses kontrol alarm hanya untuk Developer.";
-    } else if (perintah.includes('flash') || perintah.includes('lampu kamera')) {
-        if (userRole === 'developer') {
-            if (perintah.includes('mati')) window.toggleFlashLED('flash_off');
-            else if (perintah.includes('nyala') || perintah.includes('hidup')) window.toggleFlashLED('flash_on');
-            else window.toggleFlashLED('flash');
-            jawaban = "Status lampu flash kamera pemantau telah diperbarui.";
-        } else jawaban = "Akses lampu flash kamera hanya untuk Developer.";
-    } else if (perintah.includes('air') || perintah.includes('banjir') || perintah.includes('siaga')) {
-        jawaban = `Tinggi genangan air saat ini ${currentWaterHeightCm.toFixed(1)} cm (${currentWaterPct.toFixed(1)}%) dengan status ${currentStatus}. Prediksi berikutnya ${currentNextPred.toFixed(1)} cm.`;
-    } else if (perintah.includes('cuaca')) {
-        jawaban = `Cuaca di Kalideres saat ini ${document.getElementById('teks-cuaca')?.innerText || 'cerah'} dengan suhu ${document.getElementById('teks-suhu')?.innerText || '28.0'} °C.`;
-    } else if (perintah.includes('pompa') || perintah.includes('flow') || perintah.includes('debit')) {
-        jawaban = `Pompa penguras berstatus ${actualPumpActive ? 'MENYALA' : 'STANDBY'} dengan debit aliran ${document.getElementById('yf-flowrate')?.innerText || '0.00'} L/min.`;
-    } else if (perintah.includes('suhu')) {
-        jawaban = `Suhu lingkungan saat ini ${document.getElementById('teks-suhu')?.innerText || '28.0'} °C.`;
-    } else if (perintah.includes('solar')) {
-        jawaban = `Panel surya terukur ${document.getElementById('top-solar-v')?.innerText || '0.00'} V dan ${document.getElementById('top-solar-i')?.innerText || '0'} mA.`;
-    } else if (perintah.includes('baterai') || perintah.includes('aki') || perintah.includes('daya') || perintah.includes('tegangan')) {
-        jawaban = `Baterai/Aki terukur ${document.getElementById('top-batt-v')?.innerText || '0.00'} V, ${document.getElementById('top-batt-i')?.innerText || '0'} mA (${document.getElementById('top-batt-pct')?.innerText || '0%'}), sumber charge ${relayCH4_Charge}.`;
-    } else if (perintah.includes('sinyal') || perintah.includes('lora')) {
-        jawaban = latestLoRaRSSI !== null
-            ? `Sinyal LoRa terpantau ${latestLoRaRSSI} dBm dengan SNR ${latestLoRaSNR.toFixed(1)} dB.`
-            : "Belum ada paket sinyal LoRa masuk dari gateway.";
+    if (!manualListenMode) {
+        manualListenMode = true;
+        handsFreeStandby = true;
+        playVoiceCommandBeep();
+        updateAIButtonUI();
+        startRecognitionSafely();
+        if (manualTimeout) clearTimeout(manualTimeout);
+        manualTimeout = setTimeout(() => {
+            manualListenMode = false;
+            updateAIButtonUI();
+        }, 8000);
     } else {
-        jawaban = `Perintah "${rawInput}" belum dikenali. Coba: "laporan situasi", "nyalakan pompa", "matikan pompa", "mulai patroli", "adaptor", atau "kirim telegram".`;
+        manualListenMode = false;
+        if (manualTimeout) clearTimeout(manualTimeout);
+        updateAIButtonUI();
     }
-
-    setText('ai-response-box', jawaban);
-    addLog('AI', `Perintah: "${rawInput}" -> ${jawaban}`);
-    if (aiVoiceEnabled) {
-        bicaraAI(jawaban);
-    }
-    return jawaban;
-}
-
-window.runAICommand = function(cmdText) {
-    const inputEl = document.getElementById('ai-command-input');
-    if (inputEl) inputEl.value = cmdText;
-    return prosesPerintahAI(cmdText);
 };
-
-window.submitAICommand = function() {
-    const inputEl = document.getElementById('ai-command-input');
-    if (!inputEl) return;
-    const val = inputEl.value.trim();
-    if (!val) return;
-    prosesPerintahAI(val);
-    inputEl.value = '';
-};
-
-document.getElementById('ai-command-input')?.addEventListener('keypress', function(e) {
-    if (e.key === 'Enter') window.submitAICommand();
-});
 
 // ================= 2. PATROLI OTOMATIS SERVO KAMERA (DIKENDALIKAN PENUH OLEH ESP32) =================
 function updateAutoSweepUI() {
@@ -569,14 +612,14 @@ function updateAutoSweepUI() {
     const lblServo  = document.getElementById('cam-servo-label');
 
     if (btnHeader) {
-        btnHeader.innerText        = isAutoSweep ? "🔄 PATROLI: ON" : "🔄 PATROLI: OFF";
-        btnHeader.style.background = isAutoSweep ? "#15803d" : "transparent";
-        btnHeader.style.color      = isAutoSweep ? "#fff" : "#15803d";
+        btnHeader.innerText        = isAutoSweep ? "PATROLI: ON" : "PATROLI: OFF";
+        btnHeader.style.background = isAutoSweep ? "#10b981" : "transparent";
+        btnHeader.style.color      = isAutoSweep ? "#000" : "#10b981";
     }
     if (btnMini) {
-        btnMini.innerText        = isAutoSweep ? "🔄 STOP" : "🔄 PATROLI";
-        btnMini.style.background = isAutoSweep ? "#16a34a" : "rgba(255, 255, 255, 0.1)";
-        btnMini.style.color      = isAutoSweep ? "#fff" : "#4ade80";
+        btnMini.innerText        = isAutoSweep ? "STOP" : "PATROLI";
+        btnMini.style.background = isAutoSweep ? "#10b981" : "rgba(56, 189, 248, 0.15)";
+        btnMini.style.color      = isAutoSweep ? "#000" : "#10b981";
     }
     if (lblServo) {
         lblServo.innerText = isAutoSweep
@@ -595,8 +638,8 @@ window.toggleAutoSweep = function(forceState = null) {
     kirimKontrolLokalOpsional(`/servo?auto_sweep=${swVal}`);
     updateAutoSweepUI();
     addLog('SRV', isAutoSweep
-        ? `🔄 Perintah Patroli Servo (30°–150°) dikirim ke ESP32.`
-        : `⏹️ Perintah Hentikan Patroli Servo dikirim ke ESP32.`);
+        ? "Perintah Patroli Servo (30°–150°) dikirim ke ESP32."
+        : "Perintah Hentikan Patroli Servo dikirim ke ESP32.");
 };
 
 // ================= 3. MODE KAMERA DUAL: CLOUD BASE64 vs LOKAL (/capture) =================
@@ -638,14 +681,14 @@ function startLocalCamLoop() {
         const now = performance.now();
         const fps = (1000 / Math.max(1, now - localCamLastMs)).toFixed(1);
         localCamLastMs = now;
-        setText('cam-ip-label', `⚡ LOKAL ${ip} (${fps} FPS)`);
+        setText('cam-ip-label', `LOKAL ${ip} (${fps} FPS)`);
         localCamTimer = setTimeout(requestNextFrame, 40);
     };
 
     camEl.onerror = function() {
         if (!isLocalCamMode || mySession !== localCamSession) return;
         if (localCamWatchdg) clearTimeout(localCamWatchdg);
-        setText('cam-ip-label', `⚠️ LOKAL ${ip} (RECONNECT...)`);
+        setText('cam-ip-label', `LOKAL ${ip} (RECONNECT...)`);
         localCamTimer = setTimeout(requestNextFrame, 500);
     };
 
@@ -656,15 +699,15 @@ function updateCamModeButtonUI() {
     const btn = document.getElementById('btn-cam-mode');
     if (!btn) return;
     if (isLocalCamMode) {
-        btn.innerText = "⚡ LOKAL";
-        btn.style.background = "#15803d";
-        btn.style.color = "#fff";
-        btn.style.borderColor = "#15803d";
+        btn.innerText = "LOKAL";
+        btn.style.background = "#10b981";
+        btn.style.color = "#000";
+        btn.style.borderColor = "#10b981";
     } else {
-        btn.innerText = "☁️ CLOUD";
-        btn.style.background = "var(--surface-subtle)";
-        btn.style.color = "var(--text-main)";
-        btn.style.borderColor = "var(--glass-border)";
+        btn.innerText = "CLOUD";
+        btn.style.background = "transparent";
+        btn.style.color = "#38bdf8";
+        btn.style.borderColor = "#38bdf8";
     }
 }
 
@@ -684,9 +727,9 @@ window.toggleCamMode = function(forceLocal = null) {
         updateCamModeButtonUI();
         startLocalCamLoop();
         if (window.location.protocol === 'https:') {
-            addLog('CAM', `⚡ Mode Lokal aktif (http://${ip}/capture). Jika gambar diblokir HTTPS browser, izinkan Mixed Content atau buka dashboard lokal.`);
+            addLog('CAM', `Mode Lokal aktif (http://${ip}/capture). Jika gambar diblokir HTTPS browser, izinkan Mixed Content atau buka dashboard lokal.`);
         } else {
-            addLog('CAM', `⚡ Beralih ke Mode Kamera Lokal langsung: http://${ip}/capture`);
+            addLog('CAM', `Beralih ke Mode Kamera Lokal langsung: http://${ip}/capture`);
         }
     } else {
         isLocalCamMode = false;
@@ -695,11 +738,11 @@ window.toggleCamMode = function(forceLocal = null) {
         const camEl = document.getElementById('espcam-stream');
         if (camEl && lastCloudFrame) camEl.src = lastCloudFrame;
         setText('cam-ip-label', lastCloudFrame ? 'CLOUD CAM LIVE' : 'FIREBASE CLOUD CAM');
-        addLog('CAM', '☁️ Beralih ke Mode Kamera Cloud Firebase.');
+        addLog('CAM', 'Beralih ke Mode Kamera Cloud Firebase.');
     }
 };
 
-// ================= 4. VISION AI OBJECT DETECTION =================
+// ================= 4. YOLOv10n AI DETECTION =================
 let yoloActive = false;
 let yoloInterval = null;
 
@@ -709,7 +752,7 @@ window.toggleYolo = function() {
     if (!yCanvas) return;
     if (yoloActive) {
         yCanvas.style.display = 'block';
-        addLog('AI', 'MENGAKTIFKAN OBJECT DETECTION...');
+        addLog('AI', 'MENGAKTIFKAN YOLOv10n OBJECT DETECTION...');
         playBeep(1500, 'square', 0.2);
         yoloInterval = setInterval(() => {
             yCanvas.innerHTML = '';
@@ -729,7 +772,7 @@ window.toggleYolo = function() {
         yCanvas.style.display = 'none';
         if (yoloInterval) clearInterval(yoloInterval);
         yCanvas.innerHTML = '';
-        addLog('AI', 'OBJECT DETECTION DINONAKTIFKAN.');
+        addLog('AI', 'YOLOv10n DINONAKTIFKAN.');
     }
 };
 
@@ -806,7 +849,7 @@ window.pushSimData = function(val) {
 
     database.ref('sensor/logs').push(payload);
     database.ref('aegis_node').update(payload);
-    addLog('SYS', `🧪 SIMULASI: Tinggi Air ${tinggiCm.toFixed(1)} cm / Jarak ${jarakCm.toFixed(1)} cm (${pct}% - ${stat})`);
+    addLog('SYS', `SIMULASI: Tinggi Air ${tinggiCm.toFixed(1)} cm / Jarak ${jarakCm.toFixed(1)} cm (${pct}% - ${stat})`);
 };
 
 function updateATSButtonsUI() {
@@ -818,9 +861,9 @@ function updateATSButtonsUI() {
 
     if (btnAuto && btnManual) {
         btnAuto.style.background   = isAutoATS ? 'var(--aman)' : 'transparent';
-        btnAuto.style.color        = isAutoATS ? '#fff' : 'var(--primary)';
+        btnAuto.style.color        = isAutoATS ? '#000' : 'var(--primary)';
         btnManual.style.background = !isAutoATS ? 'var(--waspada)' : 'transparent';
-        btnManual.style.color      = !isAutoATS ? '#fff' : 'var(--primary)';
+        btnManual.style.color      = !isAutoATS ? '#000' : 'var(--primary)';
     }
     if (badgeATS) {
         badgeATS.innerText = isAutoATS ? 'AUTO CUTOVER (<7V)' : 'MANUAL OVERRIDE';
@@ -840,7 +883,7 @@ window.setATSMode = function(enableAuto) {
     database.ref('kontrol').update({ ats_mode: modeStr });
     kirimKontrolLokalOpsional(`/relay?ats=${modeStr}`);
     updateATSButtonsUI();
-    addLog('PWR', `🤖 Smart ATS diatur ke mode: ${modeStr}`);
+    addLog('PWR', `Smart ATS diatur ke mode: ${modeStr}`);
 };
 
 function updateSystemModeUI() {
@@ -853,12 +896,12 @@ function updateSystemModeUI() {
             badgeSys.innerText     = "AUTO SENSOR";
             btnSys.style.borderColor = "var(--aman)";
             btnSys.style.background  = "var(--aman)";
-            btnSys.style.color       = "#fff";
+            btnSys.style.color       = "#000";
         } else {
             badgeSys.innerText     = "MANUAL OVERRIDE";
             btnSys.style.borderColor = "var(--waspada)";
             btnSys.style.background  = "var(--waspada)";
-            btnSys.style.color       = "#fff";
+            btnSys.style.color       = "#000";
         }
     }
     if (topSys) {
@@ -875,7 +918,7 @@ window.toggleSystemMode = function(forceAuto = null) {
     database.ref('kontrol').update({ system_mode: modeStr });
     kirimKontrolLokalOpsional(`/relay?sys=${modeStr}`);
     updateSystemModeUI();
-    addLog('SYS', `⚙️ Mode Kendali Sistem diatur ke: ${isAutoSensorMode ? 'AUTO SENSOR' : 'MANUAL'}`);
+    addLog('SYS', `Mode Kendali Sistem diatur ke: ${isAutoSensorMode ? 'AUTO SENSOR' : 'MANUAL'}`);
 };
 
 window.simulateBatteryVoltage = function(simBattV) {
@@ -915,7 +958,7 @@ window.simulateBatteryVoltage = function(simBattV) {
 
     database.ref('sensor/logs').push(payload);
     database.ref('aegis_node').update(payload);
-    addLog('PWR', `🧪 Simulasi Tegangan Aki: ${simBattV.toFixed(2)}V -> Mode Charge: ${newChg}`);
+    addLog('PWR', `Simulasi Tegangan Aki: ${simBattV.toFixed(2)}V -> Mode Charge: ${newChg}`);
 };
 
 window.moveCam = function(direction) {
@@ -937,7 +980,7 @@ window.moveCam = function(direction) {
     });
     kirimKontrolLokalOpsional(`/servo?pan=${cloudPanAngle}&tilt=${cloudTiltAngle}`);
     updateAutoSweepUI();
-    addLog('SRV', `☁️ Servo -> X(Pan): ${cloudPanAngle}° | Y(Tilt): ${cloudTiltAngle}°`);
+    addLog('SRV', `Servo -> X(Pan): ${cloudPanAngle}° | Y(Tilt): ${cloudTiltAngle}°`);
 };
 
 function syncTestAlarmSound() {
@@ -963,13 +1006,13 @@ function updateRelayButtonsUI() {
     if (btn1 && bdg1) {
         bdg1.innerText = relayCH1_Pump ? "ON" : ((isAutoSensorMode && actualPumpActive) ? "ON (AUTO)" : "OFF");
         btn1.style.background = pumpOn ? "var(--primary)" : "transparent";
-        btn1.style.color      = pumpOn ? "#fff" : "var(--primary)";
+        btn1.style.color      = pumpOn ? "#000" : "var(--primary)";
     }
     setText('top-pump-stat', pumpOn ? "ON" : "OFF");
 
     const pBig = document.getElementById('top-pump-big');
     if (pBig) {
-        pBig.innerText   = pumpOn ? "🚰 POMPA: AKTIF" : "POMPA: STANDBY";
+        pBig.innerText   = pumpOn ? "POMPA: AKTIF" : "POMPA: STANDBY";
         pBig.style.color = pumpOn ? "var(--primary)" : "var(--text-muted)";
     }
 
@@ -1006,7 +1049,7 @@ function updateRelayButtonsUI() {
     if (btn3 && bdg3) {
         bdg3.innerText = relayCH3_Lamp ? "ON" : ((isAutoSensorMode && actualLampActive) ? "ON (AUTO)" : "OFF");
         btn3.style.background = lampOn ? "var(--waspada)" : "transparent";
-        btn3.style.color      = lampOn ? "#fff" : "var(--waspada)";
+        btn3.style.color      = lampOn ? "#000" : "var(--waspada)";
     }
     const topLamp = document.getElementById('top-lamp-stat');
     if (topLamp) {
@@ -1020,19 +1063,19 @@ function updateRelayButtonsUI() {
     const atsSrc = document.getElementById('ats-curr-source');
     if (btn4 && bdg4) {
         if (relayCH4_Charge === "ADAPTOR") {
-            bdg4.innerText = "🔌 ADAPTOR";
-            btn4.style.borderColor = "#7c3aed";
+            bdg4.innerText = "ADAPTOR";
+            btn4.style.borderColor = "#c084fc";
             btn4.style.color       = "#fff";
-            btn4.style.background  = "#7c3aed";
-            if (topChg) { topChg.innerText = "🔌 ADAPTOR DC"; topChg.style.color = "#7c3aed"; }
-            if (atsSrc) { atsSrc.innerText = "🔌 ADAPTOR"; atsSrc.style.color = "#7c3aed"; }
+            btn4.style.background  = "rgba(192, 132, 252, 0.35)";
+            if (topChg) { topChg.innerText = "ADAPTOR DC"; topChg.style.color = "#c084fc"; }
+            if (atsSrc) { atsSrc.innerText = "ADAPTOR"; atsSrc.style.color = "#c084fc"; }
         } else {
-            bdg4.innerText = "☀️ SOLAR";
+            bdg4.innerText = "SOLAR";
             btn4.style.borderColor = "var(--aman)";
             btn4.style.color       = "var(--aman)";
             btn4.style.background  = "transparent";
-            if (topChg) { topChg.innerText = "☀️ SOLAR PANEL"; topChg.style.color = "var(--aman)"; }
-            if (atsSrc) { atsSrc.innerText = "☀️ SOLAR"; atsSrc.style.color = "var(--aman)"; }
+            if (topChg) { topChg.innerText = "SOLAR PANEL"; topChg.style.color = "var(--aman)"; }
+            if (atsSrc) { atsSrc.innerText = "SOLAR"; atsSrc.style.color = "var(--aman)"; }
         }
     }
 }
@@ -1045,19 +1088,19 @@ window.setRelayChannel = function(channel, targetOn) {
         relayCH1_Pump = targetOn;
         database.ref('kontrol').update({ pompa: st });
         kirimKontrolLokalOpsional(`/relay?ch=1&val=${st}`);
-        addLog('TST', `🚰 RELAY CH1 (Pompa): ${st}`);
+        addLog('TST', `RELAY CH1 (Pompa): ${st}`);
     } else if (channel === 2) {
         relayCH2_Alarm = targetOn;
         database.ref('kontrol').update({ alarm: st });
         kirimKontrolLokalOpsional(`/relay?ch=2&val=${st}`);
         if (relayCH2_Alarm) bicaraAI("Pengujian sistem alarm sirine diaktifkan.");
         syncTestAlarmSound();
-        addLog('TST', `🚨 RELAY CH2 (Alarm): ${st}`);
+        addLog('TST', `RELAY CH2 (Alarm): ${st}`);
     } else if (channel === 3) {
         relayCH3_Lamp = targetOn;
         database.ref('kontrol').update({ lampu: st });
         kirimKontrolLokalOpsional(`/relay?ch=3&val=${st}`);
-        addLog('TST', `🟠 RELAY CH3 (Lampu Waspada): ${st}`);
+        addLog('TST', `RELAY CH3 (Lampu Waspada): ${st}`);
     }
     updateRelayButtonsUI();
 };
@@ -1075,7 +1118,7 @@ window.toggleChargeMode = function(forceMode = null) {
     relayCH4_Charge = forceMode ? forceMode : ((relayCH4_Charge === "SOLAR") ? "ADAPTOR" : "SOLAR");
     database.ref('kontrol').update({ charge_mode: relayCH4_Charge });
     kirimKontrolLokalOpsional(`/relay?ch=4&val=${relayCH4_Charge}`);
-    addLog('PWR', `⚡ RELAY CH4 (Sumber Charge): MODE ${relayCH4_Charge}`);
+    addLog('PWR', `RELAY CH4 (Sumber Charge): MODE ${relayCH4_Charge}`);
     updateRelayButtonsUI();
 };
 
@@ -1084,9 +1127,9 @@ function updateFlashUI() {
     const lvlText = levels[localFlashStep] || 'OFF';
     const btnFlash = document.getElementById('btn-flash');
     if (btnFlash) {
-        btnFlash.innerText = `💡 FLASH: ${lvlText}`;
-        btnFlash.style.background = localFlashStep > 0 ? 'var(--waspada)' : 'transparent';
-        btnFlash.style.color = localFlashStep > 0 ? '#fff' : 'var(--waspada)';
+        btnFlash.innerText = `FLASH: ${lvlText}`;
+        btnFlash.style.background = localFlashStep > 0 ? '#facc15' : 'transparent';
+        btnFlash.style.color = localFlashStep > 0 ? '#000' : '#facc15';
     }
     setText('cam-flash-badge', lvlText);
 }
@@ -1104,7 +1147,7 @@ window.toggleFlashLED = function(customAction = 'flash') {
     if (isLocalCamMode && ip) {
         fetch(`http://${ip}/flash?level=${localFlashStep}`).catch(() => {});
     }
-    addLog('CAM', `💡 Lampu Flash ESP32-CAM diatur ke Level ${localFlashStep}`);
+    addLog('CAM', `Lampu Flash ESP32-CAM diatur ke Level ${localFlashStep}`);
 };
 
 window.adjustZoom = function(delta) {
@@ -1125,7 +1168,7 @@ window.toggleCamFit = function() {
     isCamCoverMode = !isCamCoverMode;
     const camEl = document.getElementById('espcam-stream');
     if (camEl) camEl.style.objectFit = isCamCoverMode ? 'cover' : 'contain';
-    setText('btn-fit', isCamCoverMode ? '🖼️ FIT LAYAR' : '🖼️ FULL SENSOR');
+    setText('btn-fit', isCamCoverMode ? 'FIT LAYAR' : 'FULL SENSOR');
 };
 
 window.changeCamIPPrompt = function() {
@@ -1138,12 +1181,12 @@ window.changeCamIPPrompt = function() {
     if (cleanIP !== "") {
         ESPCAM_IP = cleanIP;
         localStorage.setItem('aegis_cam_ip', ESPCAM_IP);
-        addLog('CAM', `⚙️ IP Lokal ESP32-CAM disimpan: ${ESPCAM_IP}`);
+        addLog('CAM', `IP Lokal ESP32-CAM disimpan: ${ESPCAM_IP}`);
         window.toggleCamMode(true);
     } else {
         localStorage.removeItem('aegis_cam_ip');
         ESPCAM_IP = "";
-        addLog('CAM', '⚙️ IP manual dihapus, memakai auto-detect Firebase.');
+        addLog('CAM', 'IP manual dihapus, memakai auto-detect Firebase.');
         if (isLocalCamMode) startLocalCamLoop();
     }
 };
@@ -1176,14 +1219,14 @@ function setupPresence(name, role) {
 
     listRef.on('value', snap => {
         let count = 0;
-        let html = `<div style="font-weight:bold; color:var(--primary); border-bottom:1px solid var(--glass-border); padding-bottom:4px; margin-bottom:6px;">PENGGUNA AKTIF:</div>`;
+        let html = `<div style="font-weight:bold; color:var(--primary); border-bottom:1px solid rgba(56,189,248,0.2); padding-bottom:4px; margin-bottom:6px;">PENGGUNA AKTIF:</div>`;
         snap.forEach(child => {
             count++;
             let u = child.val();
-            let badgeColor = u.role === 'developer' ? '#15803d' : '#0f4c81';
+            let badgeColor = u.role === 'developer' ? '#10b981' : '#38bdf8';
             let roleLabel  = u.role === 'developer' ? 'DEV' : 'VIEW';
             html += `<div style="display:flex; justify-content:space-between; align-items:center; padding:3px 0;">
-                <span>🟢 ${u.name}</span>
+                <span>${u.name}</span>
                 <span style="font-size:9px; padding:1px 5px; border-radius:4px; border:1px solid ${badgeColor}; color:${badgeColor};">${roleLabel}</span>
             </div>`;
         });
@@ -1230,12 +1273,12 @@ window.verifyLogin = function() {
         if (lScr) lScr.style.visibility = 'hidden';
         setupPresence(userName, userRole);
         startBootSequence();
-    }, 550);
+    }, 600);
 };
 
 // ================= ANIMASI AIR, CUACA, & PETA =================
 let fluidOffset = 0;
-let fluidColor  = 'rgba(15, 76, 129, 0.25)';
+let fluidColor  = 'rgba(56, 189, 248, 0.4)';
 function renderFluid() {
     const fCanvas = document.getElementById('fluid-canvas');
     if (!fCanvas) return;
@@ -1276,7 +1319,7 @@ function startBootSequence() {
     const messages = [
         `> OTORISASI BERHASIL: ${userName.toUpperCase()} [${userRole.toUpperCase()}]`,
         "> MENGHUBUNGKAN KE /aegis_node, /lora_gateway & /sensor/logs...",
-        "> MENGAKTIFKAN DUAL CAMERA (CLOUD + LOKAL) & ASISTEN AI KONTROL...",
+        "> MENGAKTIFKAN DUAL CAMERA (CLOUD + LOKAL) & VOICE AI STANDBY...",
         "> SINKRONISASI HMI KINCO, DUAL INA219 (0x41 & 0x40) & SMART ATS (<7V)...",
         "> SISTEM A.E.G.I.S SMART CLOUD SIAP."
     ];
@@ -1304,14 +1347,15 @@ function startBootSequence() {
                         renderFluid();
                         simulatePCB();
                         updateAIButtonUI();
+                        bicaraAI(`Selamat datang ${userName}. Dashboard pemantauan pintar siap beroperasi.`);
                     }, 100);
-                }, 450);
-            }, 220);
+                }, 500);
+            }, 250);
         }
-    }, 220);
+    }, 250);
 }
 
-let isLightMode     = true;
+let isLightMode     = false;
 let isSatelliteMode = true;
 var mapTilesSatellite = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 var mapTilesStreet    = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -1329,11 +1373,11 @@ window.toggleMapLayer = function() {
     const btnMap = document.getElementById('btn-map-mode');
     if (isSatelliteMode) {
         currentTileLayer = L.tileLayer(mapTilesSatellite, { maxZoom: 19, attribution: 'Esri Satellite | A.E.G.I.S' }).addTo(map);
-        if (btnMap) btnMap.innerHTML = '🗺️ MODE JALAN';
+        if (btnMap) btnMap.innerHTML = 'MODE JALAN';
         addLog('MAP', 'Beralih ke Citra Satelit Real-View.');
     } else {
         currentTileLayer = L.tileLayer(mapTilesStreet, { maxZoom: 19, attribution: 'OpenStreetMap | A.E.G.I.S' }).addTo(map);
-        if (btnMap) btnMap.innerHTML = '🛰️ MODE SATELIT';
+        if (btnMap) btnMap.innerHTML = 'MODE SATELIT';
         addLog('MAP', 'Beralih ke Peta Jalan OpenStreetMap.');
     }
 };
@@ -1353,22 +1397,22 @@ window.focusPosko = function(e) {
             map.setView([POSKO_LAT, POSKO_LNG], 16);
             markerPosko.openPopup();
         }, 220);
-        addLog('MAP', '🏥 Fokus peta diarahkan ke Posko Evakuasi Kel. Kamal.');
+        addLog('MAP', 'Fokus peta diarahkan ke Posko Evakuasi Kel. Kamal.');
     }
 };
 
 window.toggleTheme = function() {
     isLightMode = !isLightMode;
-    document.body.classList.toggle('light-mode', isLightMode);
+    document.body.classList.toggle('light-mode');
     let btn = document.getElementById('btn-theme');
     if (isLightMode) {
-        if (btn) btn.innerHTML = '🌙 GELAP';
+        if (btn) btn.innerHTML = 'GELAP';
         Chart.defaults.color = '#475569';
-        Chart.defaults.borderColor = 'rgba(15, 23, 42, 0.08)';
+        Chart.defaults.borderColor = 'rgba(0,0,0,0.1)';
     } else {
-        if (btn) btn.innerHTML = '☀️ CERAH';
+        if (btn) btn.innerHTML = 'TERANG';
         Chart.defaults.color = '#94a3b8';
-        Chart.defaults.borderColor = 'rgba(148, 163, 184, 0.14)';
+        Chart.defaults.borderColor = 'rgba(56,189,248,0.1)';
     }
     if (waterChart) waterChart.update();
     if (powerVoltageChart) powerVoltageChart.update();
@@ -1400,7 +1444,7 @@ function createRain() {
 function drawRain() {
     if (!ctxCanvas || !canvas) return;
     ctxCanvas.clearRect(0, 0, canvas.width, canvas.height);
-    ctxCanvas.strokeStyle = 'rgba(15, 76, 129, 0.25)';
+    ctxCanvas.strokeStyle = 'rgba(56, 189, 248, 0.35)';
     ctxCanvas.lineWidth = 1.5;
     ctxCanvas.beginPath();
     for (let i = 0; i < particles.length; i++) {
@@ -1421,14 +1465,14 @@ function playVoiceAlarm(status) {
         bicaraAI(`Peringatan kritis! Tinggi air mencapai ${formatAngkaSuara(currentWaterHeightCm)} sentimeter dan melewati batas bahaya. Menjalankan protokol pompa penguras dan rute evakuasi sekarang!`);
         alarmPlaying = true;
         waspadaPlaying = false;
-        addLog('AI', '🔊 ALARM SUARA: Status BAHAYA diumumkan.');
+        addLog('AI', 'ALARM SUARA: Status BAHAYA diumumkan.');
     } else if (status === 'WASPADA' && !waspadaPlaying) {
         playBeep(1200, 'triangle', 0.35, 0.1);
         setTimeout(() => playBeep(1500, 'triangle', 0.35, 0.1), 400);
         bicaraAI(`Perhatian! Status lingkungan memasuki mode siaga waspada pada ketinggian air ${formatAngkaSuara(currentWaterHeightCm)} sentimeter. Lampu peringatan oranye telah diaktifkan.`);
         waspadaPlaying = true;
         alarmPlaying = false;
-        addLog('AI', '🔊 MODE SUARA SIAGA: Status WASPADA diumumkan.');
+        addLog('AI', 'MODE SUARA SIAGA: Status WASPADA diumumkan.');
     } else if (status === 'AMAN') {
         alarmPlaying = false;
         waspadaPlaying = false;
@@ -1486,7 +1530,7 @@ if (cmdInputEl) {
             } else if (cmd === 'ats manual') {
                 window.setATSMode(false);
             } else if (cmd === 'test telegram') {
-                window.sendTelegramNotification(`📡 [TEST TERMINAL A.E.G.I.S]\nKoneksi Bot Telegram aktif!\nStatus: ${currentStatus} | Tinggi Air: ${currentWaterHeightCm.toFixed(1)} cm (${currentWaterPct.toFixed(1)}%)`);
+                window.sendTelegramNotification(`[TEST TERMINAL A.E.G.I.S]\nKoneksi Bot Telegram aktif!\nStatus: ${currentStatus} | Tinggi Air: ${currentWaterHeightCm.toFixed(1)} cm (${currentWaterPct.toFixed(1)}%)`);
             } else if (cmd === 'flash on') {
                 window.toggleFlashLED('flash_on');
             } else if (cmd === 'flash off') {
@@ -1502,7 +1546,7 @@ function initMapsAndCharts() {
     map = L.map('map', { zoomControl: true }).setView([KALIDERES_LAT, KALIDERES_LNG], 15);
     currentTileLayer = L.tileLayer(mapTilesSatellite, { maxZoom: 19, attribution: 'Esri Satellite | A.E.G.I.S Smart Mapping' }).addTo(map);
     const btnMap = document.getElementById('btn-map-mode');
-    if (btnMap) btnMap.innerHTML = '🗺️ MODE JALAN';
+    if (btnMap) btnMap.innerHTML = 'MODE JALAN';
 
     iconAman    = L.divIcon({ className: 'sonar-marker', iconSize: [18, 18] });
     iconWaspada = L.divIcon({ className: 'sonar-marker sonar-warning', iconSize: [18, 18] });
@@ -1520,26 +1564,26 @@ function initMapsAndCharts() {
         waypoints: [ L.latLng(KALIDERES_LAT, KALIDERES_LNG), L.latLng(POSKO_LAT, POSKO_LNG) ],
         routeWhileDragging: false, addWaypoints: false, fitSelectedRoutes: true, show: false,
         createMarker: function() { return null; },
-        lineOptions: { styles: [{ color: '#16a34a', opacity: 1, weight: 5, className: 'animate-route' }] }
+        lineOptions: { styles: [{ color: '#10b981', opacity: 1, weight: 5, className: 'animate-route' }] }
     });
 
     setTimeout(() => { map.invalidateSize(); }, 300);
 
-    Chart.defaults.color = isLightMode ? '#475569' : '#94a3b8';
-    Chart.defaults.borderColor = isLightMode ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.14)';
+    Chart.defaults.color = '#94a3b8';
+    Chart.defaults.borderColor = 'rgba(56,189,248,0.1)';
     Chart.defaults.font.family = "'JetBrains Mono', monospace";
 
     ctx = document.getElementById('waterChart').getContext('2d');
     var grad = ctx.createLinearGradient(0, 0, 0, 250);
-    grad.addColorStop(0, 'rgba(15, 76, 129, 0.24)');
-    grad.addColorStop(1, 'rgba(15, 76, 129, 0.0)');
+    grad.addColorStop(0, 'rgba(56, 189, 248, 0.4)');
+    grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
     waterChart = new Chart(ctx, {
         type: 'line',
         data: {
             labels: [],
             datasets: [
-                { label: 'TINGGI AIR (CM)', data: [], borderColor: '#0f4c81', backgroundColor: grad, borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2, pointBackgroundColor: '#0f4c81' },
-                { label: 'AI PREDICTION (CM)', data: [], borderColor: '#7c3aed', borderDash: [5, 5], backgroundColor: 'transparent', borderWidth: 2, fill: false, tension: 0.25, pointRadius: 0 }
+                { label: 'TINGGI AIR (CM)', data: [], borderColor: '#38bdf8', backgroundColor: grad, borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2, pointBackgroundColor: '#38bdf8' },
+                { label: 'AI PREDICTION (CM)', data: [], borderColor: '#c084fc', borderDash: [5, 5], backgroundColor: 'transparent', borderWidth: 2, fill: false, tension: 0.25, pointRadius: 0 }
             ]
         },
         options: {
@@ -1559,9 +1603,9 @@ function initMapsAndCharts() {
         data: {
             labels: [],
             datasets: [
-                { label: '☀️ SOLAR PANEL (V)', data: [], borderColor: '#d97706', backgroundColor: 'rgba(217, 119, 6, 0.1)', borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 3 },
-                { label: '🔋 BATERAI / AKI (V)', data: [], borderColor: '#16a34a', backgroundColor: 'rgba(22, 163, 74, 0.12)', borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 3 },
-                { label: '⚠️ BATAS CUTOVER ADAPTOR (7.0V)', data: [], borderColor: '#dc2626', borderDash: [6, 4], borderWidth: 1.8, fill: false, pointRadius: 0 }
+                { label: 'SOLAR PANEL (V)', data: [], borderColor: '#facc15', backgroundColor: 'rgba(250, 204, 21, 0.12)', borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 3 },
+                { label: 'BATERAI / AKI (V)', data: [], borderColor: '#10b981', backgroundColor: 'rgba(16, 185, 129, 0.15)', borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 3 },
+                { label: 'BATAS CUTOVER ADAPTOR (7.0V)', data: [], borderColor: '#ef4444', borderDash: [6, 4], borderWidth: 1.8, fill: false, pointRadius: 0 }
             ]
         },
         options: {
@@ -1581,8 +1625,8 @@ function initMapsAndCharts() {
         data: {
             labels: [],
             datasets: [
-                { label: '☀️ ARUS SOLAR (mA)', data: [], borderColor: '#b45309', backgroundColor: 'rgba(180, 83, 9, 0.1)', borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2 },
-                { label: '🔋 ARUS BATERAI / AKI (mA)', data: [], borderColor: '#0f4c81', backgroundColor: 'rgba(15, 76, 129, 0.1)', borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2 }
+                { label: 'ARUS SOLAR (mA)', data: [], borderColor: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.1)', borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2 },
+                { label: 'ARUS BATERAI / AKI (mA)', data: [], borderColor: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.1)', borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2 }
             ]
         },
         options: {
@@ -1654,7 +1698,6 @@ function applyLiveNodeTelemetry(data) {
         if (Number(flowLPM) > 0) document.getElementById('flow-bar')?.classList.add('active');
     }
 
-    // Dual INA219
     let sV = Number(data.solar_v ?? 0).toFixed(2);
     let sI = Number(data.solar_i ?? 0).toFixed(0);
     let sP = Number(data.solar_p ?? (Number(sV) * Number(sI))).toFixed(0);
@@ -1692,9 +1735,9 @@ function applyLiveNodeTelemetry(data) {
 
     const cardBatt = document.getElementById('card-batt');
     if (cardBatt) {
-        cardBatt.style.borderTopColor = (numBattV >= 2.5 && numBattV < ATS_CUTOVER_V)
+        cardBatt.style.borderColor = (numBattV >= 2.5 && numBattV < ATS_CUTOVER_V)
             ? 'var(--bahaya)'
-            : 'var(--aman)';
+            : 'rgba(16, 185, 129, 0.35)';
     }
 
     if (data.pump_active !== undefined)  actualPumpActive  = (data.pump_active === "ON" || data.pump_active === "MENYALA");
@@ -1720,31 +1763,28 @@ function applyLiveNodeTelemetry(data) {
         setText('top-last-sync', data.timestamp);
     }
 
-    // Peta & Rute Evakuasi
     if (map && routingControl && markerPosko) {
         if (currentStatus === 'BAHAYA' && !isEvacActive) {
             isEvacActive = true;
             try { routingControl.addTo(map); } catch (e) {}
             markerPosko.openPopup();
             map.setView([KALIDERES_LAT, KALIDERES_LNG], 15);
-            addLog('SYS', '🚨 PROTOKOL EVAKUASI AKTIF: Rute Posko Kel. Kamal ditampilkan.');
+            addLog('SYS', 'PROTOKOL EVAKUASI AKTIF: Rute Posko Kel. Kamal ditampilkan.');
         } else if (currentStatus === 'AMAN' && isEvacActive) {
             isEvacActive = false;
             try { map.removeControl(routingControl); } catch (e) {}
             markerPosko.closePopup();
-            addLog('SYS', '✅ KONDISI AMAN: Rute evakuasi ditutup.');
+            addLog('SYS', 'KONDISI AMAN: Rute evakuasi ditutup.');
         }
     }
 
-    // Pengumuman suara saat pulih ke AMAN
     if (systemBooted && (previousStatus === 'BAHAYA' || previousStatus === 'WASPADA') && currentStatus === 'AMAN') {
         playBeep(1000, 'sine', 0.4, 0.1);
         bicaraAI(`Perhatian. Genangan air telah surut ke ${formatAngkaSuara(currentWaterHeightCm)} sentimeter. Situasi lingkungan kembali aman.`);
-        addLog('SYS', '🔈 NOTIFIKASI SUARA: KONDISI KEMBALI AMAN.');
+        addLog('SYS', 'NOTIFIKASI SUARA: KONDISI KEMBALI AMAN.');
     }
     if (systemBooted) previousStatus = currentStatus;
 
-    // Risiko & Styling Status
     let pctRound = Math.round(currentWaterPct);
     setText('txt-risiko', `${pctRound}%`);
     if (document.getElementById('bar-risiko')) document.getElementById('bar-risiko').style.width = `${pctRound}%`;
@@ -1761,7 +1801,7 @@ function applyLiveNodeTelemetry(data) {
         if (cStat) cStat.style.borderColor = 'var(--glass-border)';
         if (document.getElementById('bar-risiko')) document.getElementById('bar-risiko').style.background = 'var(--aman)';
         if (markerUtama) { markerUtama.setIcon(iconAman); markerHulu.setIcon(iconWaspada); markerHilir.setIcon(iconAman); }
-        fluidColor = 'rgba(21, 128, 61, 0.22)';
+        fluidColor = 'rgba(16, 185, 129, 0.4)';
     } else if (currentStatus === 'WASPADA') {
         if (!relayCH2_Alarm) document.body.classList.remove('danger-mode');
         statusHtml = `<span class="badge bg-waspada">SIAGA / WASPADA</span>`;
@@ -1769,7 +1809,7 @@ function applyLiveNodeTelemetry(data) {
         if (cStat) cStat.style.borderColor = 'var(--waspada)';
         if (document.getElementById('bar-risiko')) document.getElementById('bar-risiko').style.background = 'var(--waspada)';
         if (markerUtama) { markerUtama.setIcon(iconWaspada); markerHulu.setIcon(iconBahaya); markerHilir.setIcon(iconWaspada); }
-        fluidColor = 'rgba(180, 83, 9, 0.24)';
+        fluidColor = 'rgba(245, 158, 11, 0.4)';
     } else if (currentStatus === 'BAHAYA') {
         document.body.classList.add('danger-mode');
         statusHtml = `<span class="badge bg-bahaya">BAHAYA / EVAKUASI</span>`;
@@ -1777,14 +1817,14 @@ function applyLiveNodeTelemetry(data) {
         if (cStat) cStat.style.borderColor = 'var(--bahaya)';
         if (document.getElementById('bar-risiko')) document.getElementById('bar-risiko').style.background = 'var(--bahaya)';
         if (markerUtama) { markerUtama.setIcon(iconBahaya); markerHulu.setIcon(iconBahaya); markerHilir.setIcon(iconBahaya); }
-        fluidColor = 'rgba(185, 28, 28, 0.26)';
+        fluidColor = 'rgba(239, 68, 68, 0.4)';
     }
 
     setHTML('teks-status', statusHtml);
     playVoiceAlarm(currentStatus);
 
     if (data.timestamp && window.lastTimestamp !== data.timestamp) {
-        addLog(currentStatus === 'BAHAYA' ? 'ERR' : 'DAT', `⬇️ LIVE: Air=${currentWaterHeightCm.toFixed(1)}cm (${pctRound}%) | Solar=${sV}V | Aki=${bV}V | ${currentStatus}`);
+        addLog(currentStatus === 'BAHAYA' ? 'ERR' : 'DAT', `LIVE: Air=${currentWaterHeightCm.toFixed(1)}cm (${pctRound}%) | Solar=${sV}V | Aki=${bV}V | ${currentStatus}`);
         window.lastTimestamp = data.timestamp;
     }
 }
@@ -1806,7 +1846,6 @@ function updateLoRaWidgetUI(rssi, snr, ts, validPkts) {
 
 // ================= LISTENER REALTIME FIREBASE (KAMERA, KONTROL, NODE LIVE, LORA & LOGS) =================
 function startFirebaseListeners() {
-    // 1. Kamera Cloud + Auto-Detect IP Lokal ESP32-CAM
     database.ref('kamera').on('value', (snap) => {
         let camData = snap.val();
         if (!camData) return;
@@ -1824,7 +1863,6 @@ function startFirebaseListeners() {
         }
     });
 
-    // 2. Sinkronisasi Perintah /kontrol (Dua Arah dengan HMI Kinco & ESP32)
     database.ref('kontrol').on('value', (snapshot) => {
         let ctrl = snapshot.val() || {};
         relayCH1_Pump   = (ctrl.pompa === "ON" || ctrl.pompa === "MENYALA");
@@ -1855,13 +1893,11 @@ function startFirebaseListeners() {
         updateRelayButtonsUI();
     });
 
-    // 3. Data Realtime Node Utama & Fallback LoRa Gateway (/aegis_node)
     database.ref('aegis_node').on('value', (snapshot) => {
         const nodeData = snapshot.val();
         if (nodeData) applyLiveNodeTelemetry(nodeData);
     });
 
-    // 4. Telemetri Sinyal Radio LoRa Gateway (/lora_gateway)
     database.ref('lora_gateway').on('value', (snapshot) => {
         const gw = snapshot.val();
         if (gw && gw.lora_rssi !== undefined && Number(gw.lora_rssi) !== 0) {
@@ -1869,7 +1905,6 @@ function startFirebaseListeners() {
         }
     });
 
-    // 5. Riwayat Grafik, Prediksi Tren & Tabel (/sensor/logs)
     database.ref('sensor/logs').limitToLast(25).on('value', (snapshot) => {
         globalHistory = [];
         snapshot.forEach(child => {
@@ -1891,16 +1926,15 @@ function startFirebaseListeners() {
 
         const trEl = document.getElementById('top-ai-trend');
         if (trEl) {
-            if (currentDeltaWater > 0)      { trEl.innerText = `▲ NAIK (+${currentDeltaWater} cm)`; trEl.style.color = "var(--bahaya)"; }
-            else if (currentDeltaWater < 0) { trEl.innerText = `▼ SURUT (${currentDeltaWater} cm)`; trEl.style.color = "var(--aman)"; }
-            else                            { trEl.innerText = `● STABIL (0.0 cm)`; trEl.style.color = "var(--primary)"; }
+            if (currentDeltaWater > 0)      { trEl.innerText = `NAIK (+${currentDeltaWater} cm)`; trEl.style.color = "var(--bahaya)"; }
+            else if (currentDeltaWater < 0) { trEl.innerText = `SURUT (${currentDeltaWater} cm)`; trEl.style.color = "var(--aman)"; }
+            else                            { trEl.innerText = `STABIL (0.0 cm)`; trEl.style.color = "var(--primary)"; }
         }
 
         if (systemBooted && currentDeltaWater >= 4.0 && currentStatus === 'AMAN') {
             bicaraAI(`Perhatian, terdeteksi kenaikan air cukup cepat sebesar ${formatAngkaSuara(currentDeltaWater)} sentimeter.`);
         }
 
-        // Update Grafik Elevasi Air (0–30 cm)
         let timeLabels  = globalHistory.map(item => item.timestamp || "--:--");
         let actualData  = globalHistory.map(item => getWaterHeightCm(item));
         let waterLabels = [...timeLabels, "T+1", "T+2"];
@@ -1917,7 +1951,7 @@ function startFirebaseListeners() {
             predData.push(currH, currH, currH);
         }
 
-        let dotColor = currentStatus === 'BAHAYA' ? '#b91c1c' : (currentStatus === 'WASPADA' ? '#b45309' : '#15803d');
+        let dotColor = currentStatus === 'BAHAYA' ? '#ef4444' : (currentStatus === 'WASPADA' ? '#f59e0b' : '#10b981');
         if (waterChart && ctx) {
             waterChart.data.labels = waterLabels;
             waterChart.data.datasets[0].data = actualData;
@@ -1926,14 +1960,13 @@ function startFirebaseListeners() {
             waterChart.data.datasets[1].data = predData;
 
             let newGrad = ctx.createLinearGradient(0, 0, 0, 250);
-            if (currentStatus === 'BAHAYA')      { newGrad.addColorStop(0, 'rgba(185, 28, 28, 0.24)'); newGrad.addColorStop(1, 'rgba(185, 28, 28, 0.0)'); }
-            else if (currentStatus === 'WASPADA') { newGrad.addColorStop(0, 'rgba(180, 83, 9, 0.24)'); newGrad.addColorStop(1, 'rgba(180, 83, 9, 0.0)'); }
-            else                                  { newGrad.addColorStop(0, 'rgba(15, 76, 129, 0.22)'); newGrad.addColorStop(1, 'rgba(15, 76, 129, 0.0)'); }
+            if (currentStatus === 'BAHAYA')      { newGrad.addColorStop(0, 'rgba(239, 68, 68, 0.5)'); newGrad.addColorStop(1, 'rgba(239, 68, 68, 0.0)'); }
+            else if (currentStatus === 'WASPADA') { newGrad.addColorStop(0, 'rgba(245, 158, 11, 0.5)'); newGrad.addColorStop(1, 'rgba(245, 158, 11, 0.0)'); }
+            else                                  { newGrad.addColorStop(0, 'rgba(56, 189, 248, 0.3)'); newGrad.addColorStop(1, 'rgba(56, 189, 248, 0.0)'); }
             waterChart.data.datasets[0].backgroundColor = newGrad;
             waterChart.update();
         }
 
-        // Update Grafik Daya INA219
         if (powerVoltageChart && powerCurrentChart) {
             powerVoltageChart.data.labels = timeLabels;
             powerVoltageChart.data.datasets[0].data = globalHistory.map(item => Number(item.solar_v ?? 0));
@@ -1947,11 +1980,10 @@ function startFirebaseListeners() {
             powerCurrentChart.update();
         }
 
-        // Update Tabel Ringkas & Tabel Penuh
         let tableHTML     = '';
         let fullTableHTML = '';
         [...globalHistory].reverse().slice(0, 25).forEach(item => {
-            let ws       = item.status === 'BAHAYA' ? '#b91c1c' : (item.status === 'WASPADA' ? '#b45309' : '#15803d');
+            let ws       = item.status === 'BAHAYA' ? '#ef4444' : (item.status === 'WASPADA' ? '#f59e0b' : '#10b981');
             let itemH    = getWaterHeightCm(item);
             let itemPct  = getWaterPct(item, itemH);
             let itemDist = item.distance_cm !== undefined ? Number(item.distance_cm) : Math.max(0, TINGGI_DASAR_CM - itemH);
@@ -1966,22 +1998,22 @@ function startFirebaseListeners() {
                 <td>${itemPct.toFixed(0)}%</td>
                 <td>${itemFlow}</td>
                 <td>${Number(item.temperature ?? 0).toFixed(1)} °C</td>
-                <td style="color:#b45309; font-weight:600;">${itemSolar}</td>
-                <td style="color:#15803d; font-weight:600;">${itemBatt}</td>
+                <td style="color:#facc15;">${itemSolar}</td>
+                <td style="color:#10b981;">${itemBatt}</td>
                 <td style="color:${ws}; font-weight:bold;">${item.status || 'AMAN'}</td>
             </tr>`;
 
             fullTableHTML += `<tr>
                 <td>${item.timestamp || '--:--'}</td>
-                <td style="color:var(--primary); font-weight:600;">${item.device_id || 'NODE-01'}</td>
+                <td style="color:var(--primary);">${item.device_id || 'NODE-01'}</td>
                 <td><b>${itemH.toFixed(1)} cm</b></td>
                 <td>${itemPct.toFixed(1)}%</td>
                 <td>${itemDist.toFixed(1)} cm</td>
                 <td>${itemFlow}</td>
                 <td>${Number(item.temperature ?? 0).toFixed(1)} °C</td>
-                <td style="color:#b45309; font-weight:600;">${itemSolar}</td>
-                <td style="color:#15803d; font-weight:600;">${itemBatt}</td>
-                <td style="color:${itemChg === 'ADAPTOR' ? '#7c3aed' : '#15803d'}; font-weight:bold;">${itemChg}</td>
+                <td style="color:#facc15;">${itemSolar}</td>
+                <td style="color:#10b981;">${itemBatt}</td>
+                <td style="color:${itemChg === 'ADAPTOR' ? '#c084fc' : '#10b981'}; font-weight:bold;">${itemChg}</td>
                 <td style="color:${ws}; font-weight:bold;">${item.status || 'AMAN'}</td>
             </tr>`;
         });
@@ -2017,3 +2049,6 @@ window.generatePDF = function() {
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
     }).from(element).save();
 };
+```[cite: 1]
+
+Apakah Anda ingin saya menyelaraskan ambang batas tinggi air vs jarak pantul (`BATAS_BAHAYA_CM`, `BATAS_WASPADA_CM`, dan tombol simulasi di `index.html`) atau menyesuaikan `simulate.py` agar mengirim `water_height_cm` dan `distance_cm` dengan skala `0–30 cm`?
