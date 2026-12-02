@@ -321,11 +321,115 @@ window.closeAICommandDrawer = function() {
     if (panel) panel.style.display = 'none';
 };
 
+function eksekusiPerintahSimulasiAirAI(perintah) {
+    if (userRole !== 'developer') {
+        return "Akses ditolak: hanya Developer yang dapat menjalankan simulasi level air.";
+    }
+
+    if (perintah.includes('simulasi aman') || perintah.includes('air aman')) {
+        window.pushSimData(4);
+        return "Simulasi tinggi air 4.0 cm (status AMAN) telah dikirimkan ke sistem.";
+    }
+    if (perintah.includes('simulasi waspada') || perintah.includes('air waspada')) {
+        window.pushSimData(12);
+        return "Simulasi tinggi air 12.0 cm (status WASPADA) telah dikirimkan ke sistem.";
+    }
+    if (perintah.includes('simulasi bahaya') || perintah.includes('air bahaya')) {
+        window.pushSimData(22);
+        return "Simulasi tinggi air 22.0 cm (status BAHAYA) telah dikirimkan ke sistem.";
+    }
+
+    const cocokAngka = perintah.match(/(?:simulasi|level air|tinggi air|air)\s*(?:ke|di|=)?\s*(\d+(?:[.,]\d+)?)\s*(?:cm)?/i);
+    if (cocokAngka && cocokAngka[1]) {
+        const nilaiCm = Math.max(0, Math.min(TINGGI_DASAR_CM, Number(cocokAngka[1].replace(',', '.'))));
+        if (!isNaN(nilaiCm)) {
+            window.pushSimData(nilaiCm);
+            return `Simulasi tinggi air ${nilaiCm.toFixed(1)} cm (dasar ${TINGGI_DASAR_CM.toFixed(0)} cm) telah dikirimkan ke sistem.`;
+        }
+    }
+
+    return null;
+}
+
+function eksekusiPerintahZoomAI(perintah) {
+    if (perintah.includes('zoom in') || perintah.includes('perbesar') || perintah.includes('kamera dekat')) {
+        window.adjustZoom(0.2);
+        return `Zoom kamera diperbesar menjadi ${currentCamZoom.toFixed(1)}x.`;
+    }
+    if (perintah.includes('zoom out') || perintah.includes('perkecil') || perintah.includes('kamera jauh')) {
+        window.adjustZoom(-0.2);
+        return `Zoom kamera diperkecil menjadi ${currentCamZoom.toFixed(1)}x.`;
+    }
+    if (perintah.includes('reset zoom') || perintah.includes('zoom normal') || perintah.includes('zoom 1x') || perintah.includes('zoom 1.0x')) {
+        window.resetZoom();
+        return "Zoom kamera dikembalikan ke normal (1.0x).";
+    }
+
+    const cocokZoom = perintah.match(/zoom\s*(?:ke|di|=)?\s*(\d+(?:[.,]\d+)?)\s*x?/i);
+    if (cocokZoom && cocokZoom[1]) {
+        const targetZoom = Math.min(3.0, Math.max(0.5, Number(cocokZoom[1].replace(',', '.'))));
+        if (!isNaN(targetZoom)) {
+            currentCamZoom = Number(targetZoom.toFixed(1));
+            const camEl = document.getElementById('espcam-stream');
+            if (camEl) camEl.style.transform = `scale(${currentCamZoom})`;
+            setText('cam-zoom-label', `${currentCamZoom.toFixed(1)}x`);
+            addLog('CAM', `🔍 Zoom kamera diatur ke ${currentCamZoom.toFixed(1)}x via Asisten AI.`);
+            return `Zoom kamera diatur ke ${currentCamZoom.toFixed(1)}x.`;
+        }
+    }
+
+    return null;
+}
+
+function eksekusiPerintahLaporanAI(perintah) {
+    if (perintah.includes('export csv') || perintah.includes('unduh csv') || perintah.includes('download csv') || perintah.includes('laporan csv')) {
+        if (!globalHistory.length) {
+            return "Belum ada data riwayat telemetri untuk diunduh ke format CSV.";
+        }
+        window.downloadCSV();
+        addLog('SYS', '💾 Ekspor laporan CSV dijalankan via Asisten AI.');
+        return "File laporan telemetri CSV sedang diunduh.";
+    }
+
+    if (perintah.includes('cetak pdf') || perintah.includes('export pdf') || perintah.includes('unduh pdf') || perintah.includes('download pdf') || perintah.includes('laporan pdf')) {
+        window.generatePDF();
+        addLog('SYS', '📄 Ekspor laporan PDF dijalankan via Asisten AI.');
+        return "Proses pembuatan laporan PDF sedang dijalankan.";
+    }
+
+    return null;
+}
+
 function prosesPerintahAI(rawInput) {
     const perintah = String(rawInput || '').toLowerCase().trim();
     if (!perintah) return "Masukkan perintah kontrol atau ketik 'laporan situasi'.";
 
+    const hasilSimulasi = eksekusiPerintahSimulasiAirAI(perintah);
+    if (hasilSimulasi) {
+        setText('ai-response-box', hasilSimulasi);
+        addLog('AI', `Perintah: "${rawInput}" -> ${hasilSimulasi}`);
+        if (aiVoiceEnabled) bicaraAI(hasilSimulasi);
+        return hasilSimulasi;
+    }
+
+    const hasilZoom = eksekusiPerintahZoomAI(perintah);
+    if (hasilZoom) {
+        setText('ai-response-box', hasilZoom);
+        addLog('AI', `Perintah: "${rawInput}" -> ${hasilZoom}`);
+        if (aiVoiceEnabled) bicaraAI(hasilZoom);
+        return hasilZoom;
+    }
+
+    const hasilLaporan = eksekusiPerintahLaporanAI(perintah);
+    if (hasilLaporan) {
+        setText('ai-response-box', hasilLaporan);
+        addLog('AI', `Perintah: "${rawInput}" -> ${hasilLaporan}`);
+        if (aiVoiceEnabled) bicaraAI(hasilLaporan);
+        return hasilLaporan;
+    }
+
     let jawaban = "";
+    // ... lanjutkan logika if (perintah.includes('situasi') ...) yang sudah ada ...
 
     if (perintah.includes('situasi') || perintah.includes('kondisi') || perintah.includes('laporan') || perintah.includes('analisa') || perintah.includes('semua')) {
         jawaban = buatAnalisaSituasiLengkap();
