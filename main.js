@@ -2050,6 +2050,3 @@ window.generatePDF = function() {
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
     }).from(element).save();
 };
-```[cite: 1]
-
-Apakah Anda ingin saya menyelaraskan ambang batas tinggi air vs jarak pantul (`BATAS_BAHAYA_CM`, `BATAS_WASPADA_CM`, dan tombol simulasi di `index.html`) atau menyesuaikan `simulate.py` agar mengirim `water_height_cm` dan `distance_cm` dengan skala `0–30 cm`?
