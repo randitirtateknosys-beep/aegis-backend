@@ -1,7 +1,7 @@
 const firebaseConfig = {
     apiKey: "AIzaSyDnqlbMx-UMFP3MHG_6tUM50NlPsPzsuzw",
     authDomain: "aegis-kalideres.firebaseapp.com",
-    databaseURL: "[https://aegis-kalideres-default-rtdb.asia-southeast1.firebasedatabase.app](https://aegis-kalideres-default-rtdb.asia-southeast1.firebasedatabase.app)",
+    databaseURL: "https://aegis-kalideres-default-rtdb.asia-southeast1.firebasedatabase.app",
     projectId: "aegis-kalideres",
     storageBucket: "aegis-kalideres.firebasestorage.app",
     messagingSenderId: "928229188111",
@@ -141,7 +141,7 @@ var waterChart, powerVoltageChart, powerCurrentChart, routingControl, ctx;
 
 // ================= FUNGSI KIRIM NOTIFIKASI TELEGRAM (MANUAL / PERINTAH) =================
 window.sendTelegramNotification = function(pesan) {
-    const url = `[https://api.telegram.org/bot$](https://api.telegram.org/bot$){TELEGRAM_BOT_TOKEN}/sendMessage`;
+    const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
     fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -310,6 +310,10 @@ let resumeTimer      = null;
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const recognition = SpeechRecognition ? new SpeechRecognition() : null;
 
+function isTTSSpeaking() {
+    return !!(window.speechSynthesis && window.speechSynthesis.speaking);
+}
+
 function updateAIButtonUI() {
     const btn = document.getElementById('btn-ai');
     const txt = document.getElementById('ai-text');
@@ -331,7 +335,7 @@ function updateAIButtonUI() {
 }
 
 function startRecognitionSafely() {
-    if (!recognition || isSpeakingAI || window.speechSynthesis.speaking || isRecRunning) return;
+    if (!recognition || isSpeakingAI || isTTSSpeaking() || isRecRunning) return;
     if (!handsFreeStandby && !manualListenMode) return;
     try { recognition.start(); } catch (e) {}
 }
@@ -345,13 +349,14 @@ function stopRecognitionSafely() {
 function scheduleRecognitionResume(delayMs = 1500) {
     if (resumeTimer) clearTimeout(resumeTimer);
     resumeTimer = setTimeout(() => {
-        if (!isSpeakingAI && !window.speechSynthesis.speaking && handsFreeStandby && systemBooted) {
+        if (!isSpeakingAI && !isTTSSpeaking() && handsFreeStandby && systemBooted) {
             startRecognitionSafely();
         }
     }, delayMs);
 }
 
 function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
+    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') return;
     try {
         if (resumeTimer) clearTimeout(resumeTimer);
         if (manualTimeout) clearTimeout(manualTimeout);
@@ -399,7 +404,7 @@ if (recognition) {
     };
 
     recognition.onresult = function(e) {
-        if (isSpeakingAI || window.speechSynthesis.speaking || Date.now() < ignoreVoiceUntil) return;
+        if (isSpeakingAI || isTTSSpeaking() || Date.now() < ignoreVoiceUntil) return;
 
         const rawTranscript = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
         if (!rawTranscript || rawTranscript.length < 2) return;
@@ -596,8 +601,8 @@ window.toggleVoiceAI = function() {
         return;
     }
 
-    if (isSpeakingAI || window.speechSynthesis.speaking) {
-        window.speechSynthesis.cancel();
+    if (isSpeakingAI || isTTSSpeaking()) {
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
         isSpeakingAI = false;
         manualListenMode = false;
         ignoreVoiceUntil = Date.now() + 1000;
@@ -1387,8 +1392,8 @@ function startBootSequence() {
 
 let isLightMode     = false;
 let isSatelliteMode = true;
-var mapTilesSatellite = '[https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/](https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/){z}/{y}/{x}';
-var mapTilesStreet    = '[https://tile.openstreetmap.org/](https://tile.openstreetmap.org/){z}/{x}/{y}.png';
+var mapTilesSatellite = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+var mapTilesStreet    = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 var currentTileLayer;
 
 const KALIDERES_LAT = -6.1044; const KALIDERES_LNG = 106.7022;
@@ -1677,7 +1682,7 @@ function initMapsAndCharts() {
 async function fetchWeather() {
     if (!systemBooted) return;
     try {
-        let res = await fetch(`[https://api.open-meteo.com/v1/forecast?latitude=$](https://api.open-meteo.com/v1/forecast?latitude=$){KALIDERES_LAT}&longitude=${KALIDERES_LNG}&current_weather=true`);
+        let res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${KALIDERES_LAT}&longitude=${KALIDERES_LNG}&current_weather=true`);
         let d = (await res.json()).current_weather.weathercode;
         let n = "CERAH", i = "☀️";
         if (isRaining) { isRaining = false; if (canvas) canvas.style.opacity = 0; particles = []; }
