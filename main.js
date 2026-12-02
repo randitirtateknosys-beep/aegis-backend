@@ -1232,6 +1232,15 @@ window.toggleFullscreenCam = function() {
 };
 
 // ================= ROLE KEAMANAN & PENGGUNA ONLINE =================
+function setDevElementsVisible(visible) {
+    document.querySelectorAll('.dev-only').forEach(el => {
+        if (el.dataset.origDisplay === undefined) {
+            el.dataset.origDisplay = el.style.display || '';
+        }
+        el.style.display = visible ? el.dataset.origDisplay : 'none';
+    });
+}
+
 function setupPresence(name, role) {
     let listRef = database.ref('presence');
     let userRef = listRef.push();
@@ -1278,13 +1287,13 @@ window.verifyLogin = function() {
     if (pass === 'admin' || pass === 'dev2026' || pass === 'aegis2026') {
         userRole = 'developer';
         userName = rawName;
-        document.querySelectorAll('.dev-only').forEach(el => el.style.display = '');
+        setDevElementsVisible(true);
         const rBadge = document.getElementById('role-badge');
         if (rBadge) { rBadge.innerText = 'DEVELOPER'; rBadge.className = 'badge bg-aman'; }
     } else if (pass === 'tamu' || pass === 'viewer') {
         userRole = 'viewer';
         userName = rawName;
-        document.querySelectorAll('.dev-only').forEach(el => el.style.display = 'none');
+        setDevElementsVisible(false);
         const rBadge = document.getElementById('role-badge');
         if (rBadge) { rBadge.innerText = 'VIEWER'; rBadge.className = 'badge bg-waspada'; }
     } else {
