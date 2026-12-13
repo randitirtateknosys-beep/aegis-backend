@@ -5,8 +5,11 @@ from datetime import datetime
 from fastapi.middleware.cors import CORSMiddleware
 import requests
 import threading
+import base64
+import io
+import time
 
-app = FastAPI()
+app = FastAPI(title="A.E.G.I.S Smart Flood, LoRa & YOLOv10n Backend")
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,12 +30,43 @@ class SensorData(BaseModel):
     solar_v: float = 0.0
     batt_v: float = 0.0
     batt_pct: int = 0
+    lora_rssi: int = 0              # RSSI aktual SX1278 / Ra-02 (dBm)
+    lora_snr: float = 0.0           # SNR aktual SX1278 / Ra-02 (dB)
+    lora_packets: int = 0           # Jumlah paket valid diterima
     charge_mode: str = "SOLAR"
     system_mode: str = "AUTO"
     status: str
 
+class YoloDetectRequest(BaseModel):
+    image: str                      # Base64 JPEG (boleh dengan prefix data:image/jpeg;base64,...)
+    conf: float = 0.35              # Ambang confidence (0.15 - 0.90)
+
 db_data = []
 state_lock = threading.Lock()
+
+# --- LAZY LOADER MODEL YOLOv10n AKTUAL (ULTRALYTICS) ---
+yolo_model = None
+yolo_load_error = None
+yolo_lock = threading.Lock()
+
+def get_yolo_model():
+    global yolo_model, yolo_load_error
+    if yolo_model is not None:
+        return yolo_model
+    with yolo_lock:
+        if yolo_model is not None:
+            return yolo_model
+        try:
+            from ultralytics import YOLO
+            # Otomatis mengunduh bobot resmi yolov10n.pt saat pertama kali dipanggil
+            yolo_model = YOLO("yolov10n.pt")
+            yolo_load_error = None
+            print("✅ Model YOLOv10n (yolov10n.pt) berhasil dimuat!")
+            return yolo_model
+        except Exception as e:
+            yolo_load_error = f"Install dependency: pip install ultralytics pillow numpy ({e})"
+            print("⚠️ Gagal memuat YOLOv10n:", yolo_load_error)
+            return None
 
 # --- PENGATURAN TELEGRAM ---
 TELEGRAM_TOKEN = "8747686027:AAHv-CpXhgpM7EvPYFdjh_vSkF6CKLVt_6Q"
@@ -82,6 +116,9 @@ def upload_data(data: SensorData):
             "solar_v": data.solar_v,
             "batt_v": data.batt_v,
             "batt_pct": data.batt_pct,
+            "lora_rssi": data.lora_rssi,
+            "lora_snr": data.lora_snr,
+            "lora_packets": data.lora_packets,
             "charge_mode": data.charge_mode,
             "system_mode": data.system_mode,
             "status": data.status,
@@ -108,6 +145,59 @@ def upload_data(data: SensorData):
         threading.Thread(target=kirim_notifikasi_telegram, args=(pesan_telegram,), daemon=True).start()
 
     return {"message": "Data disimpan", "data": record}
+
+@app.get("/api/yolo/health")
+def yolo_health():
+    return {
+        "status": "ready" if yolo_model is not None else "idle",
+        "model": "yolov10n.pt",
+        "error": yolo_load_error
+    }
+
+@app.post("/api/yolo/detect")
+def yolo_detect(req: YoloDetectRequest):
+    model = get_yolo_model()
+    if model is None:
+        return {"detections": [], "error": yolo_load_error or "Model YOLOv10n belum tersedia"}
+
+    try:
+        from PIL import Image
+        import numpy as np
+
+        b64 = req.image.split(",", 1)[1] if "," in req.image else req.image
+        img_bytes = base64.b64decode(b64)
+        pil_img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+        img_w, img_h = pil_img.size
+        np_img = np.array(pil_img)
+
+        t0 = time.perf_counter()
+        conf_val = min(0.9, max(0.15, float(req.conf)))
+        results = model.predict(source=np_img, conf=conf_val, verbose=False)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+        detections = []
+        if results and len(results) > 0:
+            r = results[0]
+            names = r.names
+            for box in r.boxes:
+                x1, y1, x2, y2 = box.xyxy[0].tolist()
+                cls_id = int(box.cls[0].item())
+                score = float(box.conf[0].item())
+                detections.append({
+                    "label": str(names.get(cls_id, cls_id)),
+                    "score": round(score, 4),
+                    "bbox": [round(x1, 1), round(y1, 1), round(x2 - x1, 1), round(y2 - y1, 1)]
+                })
+
+        return {
+            "model": "yolov10n.pt",
+            "img_w": img_w,
+            "img_h": img_h,
+            "inference_ms": elapsed_ms,
+            "detections": detections
+        }
+    except Exception as e:
+        return {"detections": [], "error": f"Gagal inferensi frame: {e}"}
 
 @app.get("/api/pump_status")
 def get_pump_status():
