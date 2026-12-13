@@ -240,7 +240,7 @@ function addLog(tipe, pesan) {
     line.className = 'terminal-line';
 
     const spanTime = document.createElement('span');
-    spanTime.style.cssText = 'color:#64748b; width:65px; flex-shrink:0;';
+    spanTime.style.cssText = 'color:#94a3b8; width:65px; flex-shrink:0;';
     spanTime.textContent = time;
 
     const spanType = document.createElement('span');
@@ -248,7 +248,7 @@ function addLog(tipe, pesan) {
     spanType.textContent = `[${tipe}]`;
 
     const spanMsg = document.createElement('span');
-    spanMsg.style.color = 'var(--text-main)';
+    spanMsg.style.color = 'var(--terminal-text)';
     spanMsg.textContent = pesan;
 
     line.append(spanTime, spanType, spanMsg);
@@ -306,7 +306,6 @@ let lastProcessedTxt = "";
 let lastProcessedAt  = 0;
 let manualTimeout    = null;
 let resumeTimer      = null;
-let ttsWatchdog      = null;
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const recognition = SpeechRecognition ? new SpeechRecognition() : null;
@@ -331,18 +330,14 @@ function updateAIButtonUI() {
         txt.innerText = 'AI SIAGA (PANGGIL "AEGIS")';
     } else {
         btn.classList.remove('listening');
-        txt.innerText = "🔇 VOICE AI OFF (KLIK AKTIFKAN)";
+        txt.innerText = "🔇 VOICE AI OFF";
     }
 }
 
 function startRecognitionSafely() {
     if (!recognition || isSpeakingAI || isTTSSpeaking() || isRecRunning) return;
     if (!handsFreeStandby && !manualListenMode) return;
-    try {
-        recognition.start();
-    } catch (e) {
-        console.warn('[AEGIS STT] start skipped:', e.message || e);
-    }
+    try { recognition.start(); } catch (e) {}
 }
 
 function stopRecognitionSafely() {
@@ -351,7 +346,7 @@ function stopRecognitionSafely() {
     isRecRunning = false;
 }
 
-function scheduleRecognitionResume(delayMs = 1200) {
+function scheduleRecognitionResume(delayMs = 1500) {
     if (resumeTimer) clearTimeout(resumeTimer);
     resumeTimer = setTimeout(() => {
         if (!isSpeakingAI && !isTTSSpeaking() && handsFreeStandby && systemBooted) {
@@ -361,63 +356,40 @@ function scheduleRecognitionResume(delayMs = 1200) {
 }
 
 function bicaraAI(teks, pitch = 1.05, rate = 0.98) {
-    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
-        scheduleRecognitionResume(500);
-        return;
-    }
+    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') return;
     try {
         if (resumeTimer) clearTimeout(resumeTimer);
         if (manualTimeout) clearTimeout(manualTimeout);
-        if (ttsWatchdog) clearTimeout(ttsWatchdog);
         manualListenMode = false;
         isSpeakingAI = true;
 
         let teksBersih = bersihkanTeksSuara(teks);
-        let estimasiDurasiMs = Math.max(2500, teksBersih.length * 80);
-        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1500;
+        let estimasiDurasiMs = Math.max(2800, teksBersih.length * 80);
+        ignoreVoiceUntil = Date.now() + estimasiDurasiMs + 1800;
 
         stopRecognitionSafely();
         window.speechSynthesis.cancel();
-
-        let selesaiDipanggil = false;
-        const selesaiBicara = () => {
-            if (selesaiDipanggil) return;
-            selesaiDipanggil = true;
-            if (ttsWatchdog) { clearTimeout(ttsWatchdog); ttsWatchdog = null; }
-            isSpeakingAI = false;
-            ignoreVoiceUntil = Date.now() + 900;
-            updateAIButtonUI();
-            scheduleRecognitionResume(1000);
-        };
 
         let msg = new SpeechSynthesisUtterance(teksBersih);
         msg.lang = 'id-ID';
         msg.pitch = pitch;
         msg.rate = rate;
-        msg.onend = selesaiBicara;
-        msg.onerror = selesaiBicara;
         updateAIButtonUI();
 
-        // Jeda singkat agar Chrome tidak membatalkan ucapan baru pasca cancel()
-        setTimeout(() => {
-            try {
-                window.speechSynthesis.speak(msg);
-            } catch (e) {
-                selesaiBicara();
-            }
-        }, 60);
+        const selesaiBicara = () => {
+            isSpeakingAI = false;
+            ignoreVoiceUntil = Date.now() + 1500;
+            updateAIButtonUI();
+            scheduleRecognitionResume(1600);
+        };
 
-        // Watchdog anti-macet bila event onend Chrome tidak terpanggil
-        ttsWatchdog = setTimeout(() => {
-            if (isSpeakingAI) {
-                try { window.speechSynthesis.cancel(); } catch (e) {}
-                selesaiBicara();
-            }
-        }, estimasiDurasiMs + 2500);
+        msg.onend = selesaiBicara;
+        msg.onerror = selesaiBicara;
+        window.speechSynthesis.speak(msg);
     } catch (e) {
         isSpeakingAI = false;
         updateAIButtonUI();
-        scheduleRecognitionResume(1200);
+        scheduleRecognitionResume(1600);
     }
 }
 
@@ -437,19 +409,16 @@ if (recognition) {
         const rawTranscript = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
         if (!rawTranscript || rawTranscript.length < 2) return;
 
-        console.log('[AEGIS STT] Terdengar:', rawTranscript);
-        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 3500) return;
+        if (rawTranscript === lastProcessedTxt && (Date.now() - lastProcessedAt) < 4000) return;
 
-        const wakeRegex = /\b(aegis|ejis|agis|egis|ajis|edgis|igis|regis|ejes)\b|a\.e\.g\.i\.s/i;
-        const panggilWakeWord = wakeRegex.test(rawTranscript);
+        const panggilWakeWord = rawTranscript.includes('aegis') || rawTranscript.includes('ejis') || rawTranscript.includes('agis');
         if (!manualListenMode && !panggilWakeWord) return;
 
         lastProcessedTxt = rawTranscript;
         lastProcessedAt  = Date.now();
 
         let sisaKalimat = rawTranscript
-            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|egis|ajis|edgis|igis|regis|ejes|asisten)\b/gi, '')
-            .replace(/a\.e\.g\.i\.s/gi, '')
+            .replace(/\b(halo|hai|hei|ok|oke|tolong|aegis|ejis|agis|asisten)\b/gi, '')
             .trim();
 
         if (panggilWakeWord && sisaKalimat.length < 3) {
@@ -605,69 +574,26 @@ if (recognition) {
             playVoiceCommandBeep();
             addLog('AI', `Suara Keluar: "${jawaban}"`);
             setTimeout(() => { bicaraAI(jawaban); }, 180);
-        } else if (manualListenMode) {
-            addLog('AI', `Terdengar "${rawTranscript}" (perintah belum dikenali).`);
         }
     };
 
     recognition.onend = function() {
         isRecRunning = false;
         updateAIButtonUI();
-        scheduleRecognitionResume(1000);
+        scheduleRecognitionResume(1200);
     };
 
     recognition.onerror = function(e) {
         isRecRunning = false;
-        console.warn('[AEGIS STT] Error:', e.error);
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
             handsFreeStandby = false;
             manualListenMode = false;
             updateAIButtonUI();
-            addLog('ERR', 'Izin mikrofon diblokir browser. Izinkan Microphone di situs ini lalu klik tombol Voice AI.');
             return;
         }
-        if (e.error === 'audio-capture') {
-            addLog('ERR', 'Mikrofon tidak terdeteksi pada perangkat.');
-        }
-        scheduleRecognitionResume(1800);
+        scheduleRecognitionResume(2000);
     };
 }
-
-window.toggleVoiceAI = function() {
-    if (!recognition) {
-        alert("Browser Anda belum mendukung fitur suara Web Speech API. Gunakan Google Chrome atau Edge.");
-        return;
-    }
-
-    if (isSpeakingAI || isTTSSpeaking()) {
-        if (window.speechSynthesis) window.speechSynthesis.cancel();
-        if (ttsWatchdog) { clearTimeout(ttsWatchdog); ttsWatchdog = null; }
-        isSpeakingAI = false;
-        manualListenMode = false;
-        ignoreVoiceUntil = 0;
-        updateAIButtonUI();
-        scheduleRecognitionResume(600);
-        return;
-    }
-
-    if (!manualListenMode) {
-        manualListenMode = true;
-        handsFreeStandby = true;
-        ignoreVoiceUntil = 0;
-        playVoiceCommandBeep();
-        updateAIButtonUI();
-        startRecognitionSafely();
-        if (manualTimeout) clearTimeout(manualTimeout);
-        manualTimeout = setTimeout(() => {
-            manualListenMode = false;
-            updateAIButtonUI();
-        }, 8000);
-    } else {
-        manualListenMode = false;
-        if (manualTimeout) clearTimeout(manualTimeout);
-        updateAIButtonUI();
-    }
-};
 
 window.toggleVoiceAI = function() {
     if (!recognition) {
@@ -711,12 +637,12 @@ function updateAutoSweepUI() {
 
     if (btnHeader) {
         btnHeader.innerText        = isAutoSweep ? "🔄 PATROLI: ON" : "🔄 PATROLI: OFF";
-        btnHeader.style.background = isAutoSweep ? "#10b981" : "transparent";
-        btnHeader.style.color      = isAutoSweep ? "#000" : "#10b981";
+        btnHeader.style.background = isAutoSweep ? "var(--aman)" : "";
+        btnHeader.style.color      = isAutoSweep ? "#ffffff" : "var(--aman)";
     }
     if (btnMini) {
         btnMini.innerText        = isAutoSweep ? "🔄 STOP" : "🔄 PATROLI";
-        btnMini.style.background = isAutoSweep ? "#10b981" : "rgba(56, 189, 248, 0.15)";
+        btnMini.style.background = isAutoSweep ? "#10b981" : "rgba(56, 189, 248, 0.16)";
         btnMini.style.color      = isAutoSweep ? "#000" : "#10b981";
     }
     if (lblServo) {
@@ -798,14 +724,14 @@ function updateCamModeButtonUI() {
     if (!btn) return;
     if (isLocalCamMode) {
         btn.innerText = "⚡ LOKAL";
-        btn.style.background = "#10b981";
-        btn.style.color = "#000";
-        btn.style.borderColor = "#10b981";
+        btn.style.background = "var(--aman)";
+        btn.style.color = "#ffffff";
+        btn.style.borderColor = "var(--aman)";
     } else {
         btn.innerText = "☁️ CLOUD";
-        btn.style.background = "transparent";
-        btn.style.color = "#38bdf8";
-        btn.style.borderColor = "#38bdf8";
+        btn.style.background = "";
+        btn.style.color = "var(--primary)";
+        btn.style.borderColor = "var(--primary)";
     }
 }
 
@@ -961,10 +887,10 @@ function updateATSButtonsUI() {
     const topATS    = document.getElementById('top-ats-stat');
 
     if (btnAuto && btnManual) {
-        btnAuto.style.background   = isAutoATS ? 'var(--aman)' : 'transparent';
-        btnAuto.style.color        = isAutoATS ? '#000' : 'var(--primary)';
-        btnManual.style.background = !isAutoATS ? 'var(--waspada)' : 'transparent';
-        btnManual.style.color      = !isAutoATS ? '#000' : 'var(--primary)';
+        btnAuto.style.background   = isAutoATS ? 'var(--aman)' : '';
+        btnAuto.style.color        = isAutoATS ? '#ffffff' : 'var(--primary)';
+        btnManual.style.background = !isAutoATS ? 'var(--waspada)' : '';
+        btnManual.style.color      = !isAutoATS ? '#ffffff' : 'var(--primary)';
     }
     if (badgeATS) {
         badgeATS.innerText = isAutoATS ? 'AUTO CUTOVER (<7V)' : 'MANUAL OVERRIDE';
@@ -997,12 +923,12 @@ function updateSystemModeUI() {
             badgeSys.innerText       = "AUTO SENSOR";
             btnSys.style.borderColor = "var(--aman)";
             btnSys.style.background  = "var(--aman)";
-            btnSys.style.color       = "#000";
+            btnSys.style.color       = "#ffffff";
         } else {
             badgeSys.innerText       = "MANUAL OVERRIDE";
             btnSys.style.borderColor = "var(--waspada)";
             btnSys.style.background  = "var(--waspada)";
-            btnSys.style.color       = "#000";
+            btnSys.style.color       = "#ffffff";
         }
     }
     if (topSys) {
@@ -1110,8 +1036,8 @@ function updateRelayButtonsUI() {
     const bdg1 = document.getElementById('badge-ch1');
     if (btn1 && bdg1) {
         bdg1.innerText = relayCH1_Pump ? "ON" : ((isAutoSensorMode && actualPumpActive) ? "ON (AUTO)" : "OFF");
-        btn1.style.background = pumpOn ? "var(--primary)" : "transparent";
-        btn1.style.color      = pumpOn ? "#000" : "var(--primary)";
+        btn1.style.background = pumpOn ? "var(--primary)" : "";
+        btn1.style.color      = pumpOn ? "#ffffff" : "var(--primary)";
     }
     setText('top-pump-stat', pumpOn ? "ON" : "OFF");
 
@@ -1140,8 +1066,8 @@ function updateRelayButtonsUI() {
     const bdg2 = document.getElementById('badge-ch2');
     if (btn2 && bdg2) {
         bdg2.innerText = relayCH2_Alarm ? "ON" : ((isAutoSensorMode && actualAlarmActive) ? "ON (AUTO)" : "OFF");
-        btn2.style.background = alarmOn ? "var(--bahaya)" : "transparent";
-        btn2.style.color      = alarmOn ? "#fff" : "var(--bahaya)";
+        btn2.style.background = alarmOn ? "var(--bahaya)" : "";
+        btn2.style.color      = alarmOn ? "#ffffff" : "var(--bahaya)";
     }
     const topAlarm = document.getElementById('top-alarm-stat');
     if (topAlarm) {
@@ -1153,8 +1079,8 @@ function updateRelayButtonsUI() {
     const bdg3 = document.getElementById('badge-ch3');
     if (btn3 && bdg3) {
         bdg3.innerText = relayCH3_Lamp ? "ON" : ((isAutoSensorMode && actualLampActive) ? "ON (AUTO)" : "OFF");
-        btn3.style.background = lampOn ? "var(--waspada)" : "transparent";
-        btn3.style.color      = lampOn ? "#000" : "var(--waspada)";
+        btn3.style.background = lampOn ? "var(--waspada)" : "";
+        btn3.style.color      = lampOn ? "#ffffff" : "var(--waspada)";
     }
     const topLamp = document.getElementById('top-lamp-stat');
     if (topLamp) {
@@ -1169,16 +1095,16 @@ function updateRelayButtonsUI() {
     if (btn4 && bdg4) {
         if (relayCH4_Charge === "ADAPTOR") {
             bdg4.innerText = "🔌 ADAPTOR";
-            btn4.style.borderColor = "#c084fc";
-            btn4.style.color       = "#fff";
-            btn4.style.background  = "rgba(192, 132, 252, 0.35)";
-            if (topChg) { topChg.innerText = "🔌 ADAPTOR DC"; topChg.style.color = "#c084fc"; }
-            if (atsSrc) { atsSrc.innerText = "🔌 ADAPTOR"; atsSrc.style.color = "#c084fc"; }
+            btn4.style.borderColor = "var(--ai-accent)";
+            btn4.style.color       = "#ffffff";
+            btn4.style.background  = "var(--ai-accent)";
+            if (topChg) { topChg.innerText = "🔌 ADAPTOR DC"; topChg.style.color = "var(--ai-accent)"; }
+            if (atsSrc) { atsSrc.innerText = "🔌 ADAPTOR"; atsSrc.style.color = "var(--ai-accent)"; }
         } else {
             bdg4.innerText = "☀️ SOLAR";
             btn4.style.borderColor = "var(--aman)";
             btn4.style.color       = "var(--aman)";
-            btn4.style.background  = "transparent";
+            btn4.style.background  = "";
             if (topChg) { topChg.innerText = "☀️ SOLAR PANEL"; topChg.style.color = "var(--aman)"; }
             if (atsSrc) { atsSrc.innerText = "☀️ SOLAR"; atsSrc.style.color = "var(--aman)"; }
         }
@@ -1233,8 +1159,8 @@ function updateFlashUI() {
     const btnFlash = document.getElementById('btn-flash');
     if (btnFlash) {
         btnFlash.innerText = `💡 FLASH: ${lvlText}`;
-        btnFlash.style.background = localFlashStep > 0 ? '#facc15' : 'transparent';
-        btnFlash.style.color = localFlashStep > 0 ? '#000' : '#facc15';
+        btnFlash.style.background = localFlashStep > 0 ? 'var(--waspada)' : '';
+        btnFlash.style.color = localFlashStep > 0 ? '#ffffff' : 'var(--solar-accent)';
     }
     setText('cam-flash-badge', lvlText);
 }
@@ -1333,11 +1259,11 @@ function setupPresence(name, role) {
 
     listRef.on('value', snap => {
         let count = 0;
-        let html = `<div style="font-weight:bold; color:var(--primary); border-bottom:1px solid rgba(56,189,248,0.2); padding-bottom:4px; margin-bottom:6px;">PENGGUNA AKTIF:</div>`;
+        let html = `<div style="font-weight:bold; color:var(--primary); border-bottom:1px solid var(--glass-border); padding-bottom:4px; margin-bottom:6px;">PENGGUNA AKTIF:</div>`;
         snap.forEach(child => {
             count++;
             let u = child.val();
-            let badgeColor = u.role === 'developer' ? '#10b981' : '#38bdf8';
+            let badgeColor = u.role === 'developer' ? '#059669' : '#0284c7';
             let roleLabel  = u.role === 'developer' ? 'DEV' : 'VIEW';
             html += `<div style="display:flex; justify-content:space-between; align-items:center; padding:3px 0;">
                 <span>🟢 ${u.name}</span>
@@ -1392,7 +1318,7 @@ window.verifyLogin = function() {
 
 // ================= ANIMASI AIR, CUACA, & PETA =================
 let fluidOffset = 0;
-let fluidColor  = 'rgba(56, 189, 248, 0.4)';
+let fluidColor  = 'rgba(2, 132, 199, 0.35)';
 function renderFluid() {
     const fCanvas = document.getElementById('fluid-canvas');
     if (!fCanvas || !fCanvas.parentElement) return;
@@ -1473,7 +1399,7 @@ function startBootSequence() {
     }, 250);
 }
 
-let isLightMode     = false;
+let isDarkMode      = false;
 let isSatelliteMode = true;
 var mapTilesSatellite = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 var mapTilesStreet    = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -1520,17 +1446,17 @@ window.focusPosko = function(e) {
 };
 
 window.toggleTheme = function() {
-    isLightMode = !isLightMode;
-    document.body.classList.toggle('light-mode');
+    isDarkMode = !isDarkMode;
+    document.body.classList.toggle('dark-mode', isDarkMode);
     let btn = document.getElementById('btn-theme');
-    if (isLightMode) {
-        if (btn) btn.innerHTML = '🌙 GELAP';
-        Chart.defaults.color = '#475569';
-        Chart.defaults.borderColor = 'rgba(0,0,0,0.1)';
-    } else {
+    if (isDarkMode) {
         if (btn) btn.innerHTML = '🌞 TERANG';
         Chart.defaults.color = '#94a3b8';
-        Chart.defaults.borderColor = 'rgba(56,189,248,0.1)';
+        Chart.defaults.borderColor = 'rgba(56,189,248,0.12)';
+    } else {
+        if (btn) btn.innerHTML = '🌙 GELAP';
+        Chart.defaults.color = '#334155';
+        Chart.defaults.borderColor = 'rgba(15,23,42,0.08)';
     }
     if (waterChart) waterChart.update();
     if (powerVoltageChart) powerVoltageChart.update();
@@ -1562,7 +1488,7 @@ function createRain() {
 function drawRain() {
     if (!ctxCanvas || !canvas) return;
     ctxCanvas.clearRect(0, 0, canvas.width, canvas.height);
-    ctxCanvas.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctxCanvas.strokeStyle = 'rgba(2, 132, 199, 0.35)';
     ctxCanvas.lineWidth = 1.5;
     ctxCanvas.beginPath();
     for (let i = 0; i < particles.length; i++) {
@@ -1687,21 +1613,21 @@ function initMapsAndCharts() {
 
     setTimeout(() => { map.invalidateSize(); }, 300);
 
-    Chart.defaults.color = '#94a3b8';
-    Chart.defaults.borderColor = 'rgba(56,189,248,0.1)';
+    Chart.defaults.color = isDarkMode ? '#94a3b8' : '#334155';
+    Chart.defaults.borderColor = isDarkMode ? 'rgba(56,189,248,0.12)' : 'rgba(15,23,42,0.08)';
     Chart.defaults.font.family = "'JetBrains Mono', monospace";
 
     ctx = document.getElementById('waterChart').getContext('2d');
     var grad = ctx.createLinearGradient(0, 0, 0, 250);
-    grad.addColorStop(0, 'rgba(56, 189, 248, 0.4)');
-    grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+    grad.addColorStop(0, 'rgba(2, 132, 199, 0.32)');
+    grad.addColorStop(1, 'rgba(2, 132, 199, 0.0)');
     waterChart = new Chart(ctx, {
         type: 'line',
         data: {
             labels: [],
             datasets: [
-                { label: 'TINGGI AIR (CM)', data: [], borderColor: '#38bdf8', backgroundColor: grad, borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2, pointBackgroundColor: '#38bdf8' },
-                { label: 'AI PREDICTION (CM)', data: [], borderColor: '#c084fc', borderDash: [5, 5], backgroundColor: 'transparent', borderWidth: 2, fill: false, tension: 0.25, pointRadius: 0 }
+                { label: 'TINGGI AIR (CM)', data: [], borderColor: '#0284c7', backgroundColor: grad, borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 2.5, pointBackgroundColor: '#0284c7' },
+                { label: 'AI PREDICTION (CM)', data: [], borderColor: '#7c3aed', borderDash: [5, 5], backgroundColor: 'transparent', borderWidth: 2, fill: false, tension: 0.25, pointRadius: 0 }
             ]
         },
         options: {
@@ -1721,9 +1647,9 @@ function initMapsAndCharts() {
         data: {
             labels: [],
             datasets: [
-                { label: '☀️ SOLAR PANEL (V)', data: [], borderColor: '#facc15', backgroundColor: 'rgba(250, 204, 21, 0.12)', borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 3 },
-                { label: '🔋 BATERAI / AKI (V)', data: [], borderColor: '#10b981', backgroundColor: 'rgba(16, 185, 129, 0.15)', borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 3 },
-                { label: '⚠️ BATAS CUTOVER ADAPTOR (7.0V)', data: [], borderColor: '#ef4444', borderDash: [6, 4], borderWidth: 1.8, fill: false, pointRadius: 0 }
+                { label: '☀️ SOLAR PANEL (V)', data: [], borderColor: '#d97706', backgroundColor: 'rgba(217, 119, 6, 0.12)', borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 3 },
+                { label: '🔋 BATERAI / AKI (V)', data: [], borderColor: '#059669', backgroundColor: 'rgba(5, 150, 105, 0.14)', borderWidth: 2.5, fill: true, tension: 0.25, pointRadius: 3 },
+                { label: '⚠️ BATAS CUTOVER ADAPTOR (7.0V)', data: [], borderColor: '#dc2626', borderDash: [6, 4], borderWidth: 1.8, fill: false, pointRadius: 0 }
             ]
         },
         options: {
@@ -1743,8 +1669,8 @@ function initMapsAndCharts() {
         data: {
             labels: [],
             datasets: [
-                { label: '☀️ ARUS SOLAR (mA)', data: [], borderColor: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.1)', borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2 },
-                { label: '🔋 ARUS BATERAI / AKI (mA)', data: [], borderColor: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.1)', borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2 }
+                { label: '☀️ ARUS SOLAR (mA)', data: [], borderColor: '#ea580c', backgroundColor: 'rgba(234, 88, 12, 0.1)', borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2 },
+                { label: '🔋 ARUS BATERAI / AKI (mA)', data: [], borderColor: '#0284c7', backgroundColor: 'rgba(2, 132, 199, 0.1)', borderWidth: 2, fill: true, tension: 0.25, pointRadius: 2 }
             ]
         },
         options: {
@@ -1855,7 +1781,7 @@ function applyLiveNodeTelemetry(data) {
     if (cardBatt) {
         cardBatt.style.borderColor = (numBattV >= 2.5 && numBattV < ATS_CUTOVER_V)
             ? 'var(--bahaya)'
-            : 'rgba(16, 185, 129, 0.35)';
+            : '';
     }
 
     if (data.pump_active !== undefined)  actualPumpActive  = (data.pump_active === "ON" || data.pump_active === "MENYALA");
@@ -1920,11 +1846,11 @@ function applyLiveNodeTelemetry(data) {
     if (currentStatus === 'AMAN') {
         if (!relayCH2_Alarm) document.body.classList.remove('danger-mode');
         statusHtml = `<span class="badge bg-aman">AMAN / NORMAL</span>`;
-        if (cAir)  cAir.style.borderColor  = 'var(--glass-border)';
-        if (cStat) cStat.style.borderColor = 'var(--glass-border)';
+        if (cAir)  cAir.style.borderColor  = '';
+        if (cStat) cStat.style.borderColor = '';
         if (document.getElementById('bar-risiko')) document.getElementById('bar-risiko').style.background = 'var(--aman)';
         if (markerUtama) { markerUtama.setIcon(iconAman); markerHulu.setIcon(iconWaspada); markerHilir.setIcon(iconAman); }
-        fluidColor = 'rgba(16, 185, 129, 0.4)';
+        fluidColor = 'rgba(16, 185, 129, 0.35)';
     } else if (currentStatus === 'WASPADA') {
         if (!relayCH2_Alarm) document.body.classList.remove('danger-mode');
         statusHtml = `<span class="badge bg-waspada">SIAGA / WASPADA</span>`;
@@ -1932,7 +1858,7 @@ function applyLiveNodeTelemetry(data) {
         if (cStat) cStat.style.borderColor = 'var(--waspada)';
         if (document.getElementById('bar-risiko')) document.getElementById('bar-risiko').style.background = 'var(--waspada)';
         if (markerUtama) { markerUtama.setIcon(iconWaspada); markerHulu.setIcon(iconBahaya); markerHilir.setIcon(iconWaspada); }
-        fluidColor = 'rgba(245, 158, 11, 0.4)';
+        fluidColor = 'rgba(245, 158, 11, 0.38)';
     } else if (currentStatus === 'BAHAYA') {
         document.body.classList.add('danger-mode');
         statusHtml = `<span class="badge bg-bahaya">BAHAYA / EVAKUASI</span>`;
@@ -2074,7 +2000,7 @@ function startFirebaseListeners() {
             predData.push(currH, currH, currH);
         }
 
-        let dotColor = currentStatus === 'BAHAYA' ? '#ef4444' : (currentStatus === 'WASPADA' ? '#f59e0b' : '#10b981');
+        let dotColor = currentStatus === 'BAHAYA' ? '#dc2626' : (currentStatus === 'WASPADA' ? '#d97706' : '#059669');
         if (waterChart && ctx) {
             waterChart.data.labels = waterLabels;
             waterChart.data.datasets[0].data = actualData;
@@ -2083,9 +2009,9 @@ function startFirebaseListeners() {
             waterChart.data.datasets[1].data = predData;
 
             let newGrad = ctx.createLinearGradient(0, 0, 0, 250);
-            if (currentStatus === 'BAHAYA')       { newGrad.addColorStop(0, 'rgba(239, 68, 68, 0.5)'); newGrad.addColorStop(1, 'rgba(239, 68, 68, 0.0)'); }
-            else if (currentStatus === 'WASPADA') { newGrad.addColorStop(0, 'rgba(245, 158, 11, 0.5)'); newGrad.addColorStop(1, 'rgba(245, 158, 11, 0.0)'); }
-            else                                  { newGrad.addColorStop(0, 'rgba(56, 189, 248, 0.3)'); newGrad.addColorStop(1, 'rgba(56, 189, 248, 0.0)'); }
+            if (currentStatus === 'BAHAYA')       { newGrad.addColorStop(0, 'rgba(220, 38, 38, 0.35)'); newGrad.addColorStop(1, 'rgba(220, 38, 38, 0.0)'); }
+            else if (currentStatus === 'WASPADA') { newGrad.addColorStop(0, 'rgba(217, 119, 6, 0.35)'); newGrad.addColorStop(1, 'rgba(217, 119, 6, 0.0)'); }
+            else                                  { newGrad.addColorStop(0, 'rgba(2, 132, 199, 0.25)'); newGrad.addColorStop(1, 'rgba(2, 132, 199, 0.0)'); }
             waterChart.data.datasets[0].backgroundColor = newGrad;
             waterChart.update();
         }
@@ -2106,7 +2032,7 @@ function startFirebaseListeners() {
         let tableHTML     = '';
         let fullTableHTML = '';
         [...globalHistory].reverse().slice(0, 25).forEach(item => {
-            let ws       = item.status === 'BAHAYA' ? '#ef4444' : (item.status === 'WASPADA' ? '#f59e0b' : '#10b981');
+            let ws       = item.status === 'BAHAYA' ? 'var(--bahaya)' : (item.status === 'WASPADA' ? 'var(--waspada)' : 'var(--aman)');
             let itemH    = getWaterHeightCm(item);
             let itemPct  = getWaterPct(item, itemH);
             let itemDist = item.distance_cm !== undefined && item.distance_cm !== null && item.distance_cm !== ""
@@ -2123,22 +2049,22 @@ function startFirebaseListeners() {
                 <td>${itemPct.toFixed(0)}%</td>
                 <td>${itemFlow}</td>
                 <td>${toNum(item.temperature, 0).toFixed(1)} °C</td>
-                <td style="color:#facc15;">${itemSolar}</td>
-                <td style="color:#10b981;">${itemBatt}</td>
+                <td style="color:var(--solar-accent); font-weight:600;">${itemSolar}</td>
+                <td style="color:var(--aman); font-weight:600;">${itemBatt}</td>
                 <td style="color:${ws}; font-weight:bold;">${item.status || 'AMAN'}</td>
             </tr>`;
 
             fullTableHTML += `<tr>
                 <td>${item.timestamp || '--:--'}</td>
-                <td style="color:var(--primary);">${item.device_id || 'NODE-01'}</td>
+                <td style="color:var(--primary); font-weight:600;">${item.device_id || 'NODE-01'}</td>
                 <td><b>${itemH.toFixed(1)} cm</b></td>
                 <td>${itemPct.toFixed(1)}%</td>
                 <td>${itemDist.toFixed(1)} cm</td>
                 <td>${itemFlow}</td>
                 <td>${toNum(item.temperature, 0).toFixed(1)} °C</td>
-                <td style="color:#facc15;">${itemSolar}</td>
-                <td style="color:#10b981;">${itemBatt}</td>
-                <td style="color:${itemChg === 'ADAPTOR' ? '#c084fc' : '#10b981'}; font-weight:bold;">${itemChg}</td>
+                <td style="color:var(--solar-accent); font-weight:600;">${itemSolar}</td>
+                <td style="color:var(--aman); font-weight:600;">${itemBatt}</td>
+                <td style="color:${itemChg === 'ADAPTOR' ? 'var(--ai-accent)' : 'var(--aman)'}; font-weight:bold;">${itemChg}</td>
                 <td style="color:${ws}; font-weight:bold;">${item.status || 'AMAN'}</td>
             </tr>`;
         });
