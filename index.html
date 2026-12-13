@@ -1,12 +1,11 @@
 <!DOCTYPE html>
 <html lang="id">
-    
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>A.E.G.I.S | Smart Environment & Flood Mitigation</title>
-    <meta name="theme-color" content="#0f172a">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <meta name="theme-color" content="#ffffff">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -16,7 +15,7 @@
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌐</text></svg>">
-    <link rel="stylesheet" href="./style.css?v=aegis_pro3">
+    <link rel="stylesheet" href="./style.css?v=aegis_pro4">
 </head>
 <body id="report-area">
 
@@ -24,16 +23,16 @@
     <div id="control-deck" class="glass-panel dev-only">
         <div class="deck-content">
             <h4 style="color:var(--primary); margin-top:0; font-family:var(--font-tech);">⚙️ SMART SIMULATION DECK</h4>
-            <p style="font-size:10px; color:var(--text-muted);">Injeksi simulasi tinggi air (Dasar 30 cm):</p>
+            <p style="font-size:10.5px; color:var(--text-muted); margin-top:0;">Injeksi simulasi tinggi air (Dasar 30 cm):</p>
             <input type="range" id="sim-slider" min="0" max="30" step="0.5" value="0" oninput="updateSimValue(this.value)" onchange="pushSimData(this.value)">
-            <div style="text-align:center; font-weight:bold; font-size:24px; color:var(--primary); margin-bottom:12px;"><span id="sim-val">0.0</span> CM</div>
-            <button class="btn-sfx deck-btn" onclick="toggleSystemMode()" style="margin-bottom:8px; padding:8px; font-size:11px; color:var(--aman); border-color:var(--aman);">🤖 TOGGLE AUTO / MANUAL</button>
-            <button class="btn-sfx deck-btn" onclick="toggleRelayTest(1)" style="margin-bottom:8px; padding:8px; font-size:11px;">🚰 TEST POMPA (CH1)</button>
-            <button class="btn-sfx deck-btn" onclick="toggleRelayTest(2)" style="margin-bottom:8px; padding:8px; font-size:11px; color:var(--bahaya); border-color:var(--bahaya);">🚨 TEST ALARM (CH2)</button>
-            <button class="btn-sfx deck-btn" onclick="toggleRelayTest(3)" style="margin-bottom:8px; padding:8px; font-size:11px; color:var(--waspada); border-color:var(--waspada);">🟠 TEST LAMPU WASPADA (CH3)</button>
-            <button class="btn-sfx deck-btn" onclick="simulateBatteryVoltage(6.2)" style="margin-bottom:8px; padding:8px; font-size:11px; color:#c084fc; border-color:#c084fc;">🧪 SIMULASI AKI DROP (6.2V)</button>
-            <button class="btn-sfx deck-btn" onclick="pushSimData(12)" style="margin-bottom:8px; padding:8px; font-size:11px; color:var(--waspada); border-color:var(--waspada);">⚠️ SIMULASI WASPADA (12 CM)</button>
-            <button class="btn-sfx deck-btn" onclick="pushSimData(22)" style="background:var(--bahaya); color:#fff; border:none; padding:10px; box-shadow:0 0 15px rgba(239,68,68,0.5);">🚨 SIMULASI BAHAYA (22 CM)</button>
+            <div style="text-align:center; font-weight:800; font-size:24px; color:var(--primary); margin-bottom:12px; font-family:var(--font-tech);"><span id="sim-val">0.0</span> CM</div>
+            <button class="btn-sfx deck-btn" onclick="toggleSystemMode()" style="color:var(--aman); border-color:var(--aman);">🤖 TOGGLE AUTO / MANUAL</button>
+            <button class="btn-sfx deck-btn" onclick="toggleRelayTest(1)">🚰 TEST POMPA (CH1)</button>
+            <button class="btn-sfx deck-btn" onclick="toggleRelayTest(2)" style="color:var(--bahaya); border-color:var(--bahaya);">🚨 TEST ALARM (CH2)</button>
+            <button class="btn-sfx deck-btn" onclick="toggleRelayTest(3)" style="color:var(--waspada); border-color:var(--waspada);">🟠 TEST LAMPU WASPADA (CH3)</button>
+            <button class="btn-sfx deck-btn" onclick="simulateBatteryVoltage(6.2)" style="color:var(--ai-accent); border-color:var(--ai-accent);">🧪 SIMULASI AKI DROP (6.2V)</button>
+            <button class="btn-sfx deck-btn" onclick="pushSimData(12)" style="color:var(--waspada); border-color:var(--waspada);">⚠️ SIMULASI WASPADA (12 CM)</button>
+            <button class="btn-sfx deck-btn deck-btn-danger" onclick="pushSimData(22)">🚨 SIMULASI BAHAYA (22 CM)</button>
         </div>
     </div>
 
@@ -42,8 +41,8 @@
         <div class="login-box">
             <div style="font-size: 42px; margin-bottom: 8px;">🌐</div>
             <h2>A.E.G.I.S SMART IOT</h2>
-            <p>INTEGRATED FLOOD & POWER MANAGEMENT</p>
-            <input type="text" id="user-name" class="login-input" placeholder="IDENTITAS PENGGUNA" autocomplete="off" style="margin-bottom: 12px; letter-spacing: 1px;">
+            <p>INTEGRATED FLOOD &amp; POWER MANAGEMENT</p>
+            <input type="text" id="user-name" class="login-input" placeholder="IDENTITAS PENGGUNA" autocomplete="off">
             <input type="password" id="pass-input" class="login-input" placeholder="KODE OTORISASI AKSES" autocomplete="off">
             <button class="btn-login btn-sfx" onclick="verifyLogin()">OTORISASI MASUK</button>
             <div id="login-error">OTORISASI DITOLAK. KODE AKSES TIDAK VALID.</div>
@@ -53,139 +52,138 @@
     <!-- LAYAR INISIALISASI SISTEM -->
     <div id="boot-screen">
         <div class="boot-spinner"></div>
-        <div class="boot-log" id="boot-log">> A.E.G.I.S SMART IOT KERNEL INIT...<br></div>
+        <div class="boot-log" id="boot-log">&gt; A.E.G.I.S SMART IOT KERNEL INIT...<br></div>
     </div>
 
     <div id="red-alert-overlay"></div>
     <canvas id="weather-canvas"></canvas>
 
     <!-- DASHBOARD UTAMA -->
-    <div id="dashboard-core" style="display: none; opacity: 0; transition: opacity 1s;">
+    <div id="dashboard-core" style="display: none; opacity: 0; transition: opacity 0.8s;">
         <div class="header glass-panel">
             <div class="header-title">
                 <div class="radar-box"><div class="radar-sweep"></div></div>
                 <div>
                     <h1>A.E.G.I.S SMART CLOUD</h1>
-                    <p>Realtime IoT Flood & Power Telemetry | Kp. Sawah Mede, Kalideres</p>
+                    <p>Realtime IoT Flood &amp; Power Telemetry | Kp. Sawah Mede, Kalideres</p>
                 </div>
             </div>
             <div class="header-controls">
-                <!-- Indikator Pengguna Online & Role -->
                 <div class="online-widget">
                     <span class="live-dot" style="background:#10b981; margin-right:0;"></span>
                     <span style="font-weight:700; color:var(--text-main);"><span id="online-count">1</span> ONLINE</span>
-                    <span id="role-badge" class="badge bg-aman" style="padding:2px 6px; font-size:9px;">DEV</span>
+                    <span id="role-badge" class="badge bg-aman" style="padding:2px 7px; font-size:9px;">DEV</span>
                     <div id="online-list" class="online-dropdown">Memuat pengguna...</div>
                 </div>
 
-                <button class="btn-sfx dev-only" onclick="toggleDeck()" style="background: var(--waspada); color: #000; border: none; padding: 8px 14px; border-radius: 20px; font-weight: 700; font-size: 11px; box-shadow: 0 0 12px rgba(245,158,11,0.4); cursor: pointer; display: flex; align-items: center; gap: 5px;">⚙️ PANEL SIMULASI</button>
-                <button class="theme-toggle btn-sfx" id="btn-theme" onclick="toggleTheme()">🌞 TERANG</button>
+                <button class="btn-sfx btn-sim-deck dev-only" onclick="toggleDeck()">⚙️ PANEL SIMULASI</button>
+                <button class="theme-toggle btn-sfx" id="btn-theme" onclick="toggleTheme()">🌙 GELAP</button>
                 <button class="ai-mic-btn btn-sfx" id="btn-ai" onclick="toggleVoiceAI()" title="Klik untuk bicara langsung atau panggil 'Aegis' diikuti perintah"><span class="mic-icon">🎙️</span> <span id="ai-text">AI SIAGA (PANGGIL "AEGIS")</span></button>
                 <div class="live-clock"><p id="teks-jam">00:00:00</p><p id="teks-tanggal">Memuat...</p></div>
             </div>
         </div>
 
-        <!-- 10 WIDGET UTAMA (PAS 2 BARIS x 5 KOLOM) -->
+        <!-- 10 WIDGET UTAMA BERWARNA (2 BARIS x 5 KOLOM) -->
         <div class="widget-grid">
             <!-- 1. Status Lingkungan -->
-            <div class="widget-card glass-panel" id="card-status">
+            <div class="widget-card glass-panel w-emerald" id="card-status">
                 <div class="widget-info" style="z-index:2;">
                     <h4>STATUS LINGKUNGAN</h4>
-                    <p id="teks-status"><span class="badge" style="border:1px solid gray;">MENGHUBUNGKAN...</span></p>
-                    <div class="widget-sub">Level Air: <span id="top-risiko" style="color:var(--primary); font-weight:bold;">0%</span> | Mode: <span id="top-sys-mode" style="color:var(--aman); font-weight:bold;">AUTO</span></div>
+                    <p id="teks-status"><span class="badge" style="border:1px solid #94a3b8;">MENGHUBUNGKAN...</span></p>
+                    <div class="widget-sub">Level Air: <span id="top-risiko" style="color:var(--primary); font-weight:700;">0%</span> | Mode: <span id="top-sys-mode" style="color:var(--aman); font-weight:700;">AUTO</span></div>
                 </div>
                 <div class="widget-icon" style="z-index:2;">🛡️</div>
             </div>
 
             <!-- 2. Elevasi Air -->
-            <div class="widget-card glass-panel" id="card-air" style="overflow: hidden; position: relative;">
-                <canvas id="fluid-canvas" style="position:absolute; bottom:0; left:0; width:100%; height:100%; z-index:0; opacity:0.35;"></canvas>
+            <div class="widget-card glass-panel w-sky" id="card-air" style="overflow: hidden;">
+                <canvas id="fluid-canvas" style="position:absolute; bottom:0; left:0; width:100%; height:100%; z-index:0; opacity:0.28;"></canvas>
                 <div class="widget-info" style="z-index:2;">
                     <h4>TINGGI GENANGAN AIR</h4>
-                    <p><span id="teks-air">0.0</span> <span style="font-size: 14px; color: var(--primary);">CM</span></p>
-                    <div class="widget-sub">Jarak Pantul: <span id="top-jarak" style="color:var(--text-main);">30.0</span> CM (Dasar 30)</div>
+                    <p><span id="teks-air">0.0</span> <span style="font-size: 13px; color: var(--primary);">CM</span></p>
+                    <div class="widget-sub">Jarak Pantul: <span id="top-jarak" style="color:var(--text-main); font-weight:700;">30.0</span> CM (Dasar 30)</div>
                 </div>
-                <div class="widget-icon" style="color:var(--primary); z-index:2;">🌊</div>
+                <div class="widget-icon" style="z-index:2;">🌊</div>
             </div>
 
             <!-- 3. AI Smart Forecast -->
-            <div class="widget-card glass-panel" style="border-color: rgba(168, 85, 247, 0.4);">
+            <div class="widget-card glass-panel w-violet" id="card-forecast">
                 <div class="widget-info" style="z-index:2;">
-                    <h4 style="color: #c084fc;">🧠 AI SMART FORECAST</h4>
-                    <p><span id="top-ai-pred">0.0</span> <span style="font-size: 14px; color: #c084fc;">CM</span></p>
-                    <div class="widget-sub">Tren: <span id="top-ai-trend" style="color:var(--aman); font-weight:bold;">● STABIL (0.0 cm)</span></div>
+                    <h4>🧠 AI SMART FORECAST</h4>
+                    <p><span id="top-ai-pred">0.0</span> <span style="font-size: 13px; color: var(--ai-accent);">CM</span></p>
+                    <div class="widget-sub">Tren: <span id="top-ai-trend" style="color:var(--aman); font-weight:700;">● STABIL (0.0 cm)</span></div>
                 </div>
                 <div class="widget-icon" style="z-index:2;">📈</div>
             </div>
 
             <!-- 4. Flow Meter -->
-            <div class="widget-card glass-panel">
+            <div class="widget-card glass-panel w-cyan" id="card-flow">
                 <div class="widget-info" style="z-index:2;">
                     <h4>FLOW METER (YF-S201)</h4>
-                    <p><span id="teks-flow">0.00</span> <span style="font-size: 14px; color: var(--primary);">L/MIN</span></p>
-                    <div class="widget-sub">Mass Flow: <span id="top-mass" style="color:var(--primary);">0.00</span> KG/S</div>
+                    <p><span id="teks-flow">0.00</span> <span style="font-size: 13px; color: #0891b2;">L/MIN</span></p>
+                    <div class="widget-sub">Mass Flow: <span id="top-mass" style="color:#0891b2; font-weight:700;">0.00</span> KG/S</div>
                 </div>
-                <div class="widget-icon" style="color:var(--primary); z-index:2;">🚰</div>
+                <div class="widget-icon" style="z-index:2;">🚰</div>
             </div>
 
             <!-- 5. Suhu & Cuaca -->
-            <div class="widget-card glass-panel">
+            <div class="widget-card glass-panel w-orange" id="card-suhu">
                 <div class="widget-info" style="z-index:2;">
-                    <h4>SUHU & CUACA</h4>
-                    <p><span id="teks-suhu">0.0</span> <span style="font-size: 14px; color: var(--primary);">°C</span></p>
-                    <div class="widget-sub" style="color:var(--primary); font-weight:bold;"><span id="ikon-cuaca">🛰️</span> <span id="teks-cuaca">MEMINDAI...</span></div>
+                    <h4>SUHU &amp; CUACA</h4>
+                    <p><span id="teks-suhu">0.0</span> <span style="font-size: 13px; color: #ea580c;">°C</span></p>
+                    <div class="widget-sub" style="color:#ea580c; font-weight:700;"><span id="ikon-cuaca">🛰️</span> <span id="teks-cuaca">MEMINDAI...</span></div>
                 </div>
-                <div class="widget-icon" style="color:var(--primary); z-index:2;">🌡️</div>
+                <div class="widget-icon" style="z-index:2;">🌡️</div>
             </div>
 
             <!-- 6. Solar Panel (INA219 #1 - 0x41) -->
-            <div class="widget-card glass-panel" style="border-color: rgba(245, 158, 11, 0.35);">
+            <div class="widget-card glass-panel w-amber" id="card-solar">
                 <div class="widget-info" style="z-index:2;">
-                    <h4 style="color: var(--waspada);">☀️ SOLAR PANEL (INA219 #1)</h4>
-                    <p><span id="top-solar-v">0.00</span> <span style="font-size: 14px; color: var(--waspada);">VOLT</span></p>
-                    <div class="widget-sub">Arus: <span id="top-solar-i" style="color:#facc15; font-weight:bold;">0</span> mA | <span id="top-solar-p">0</span> mW</div>
+                    <h4>☀️ SOLAR PANEL (INA219 #1)</h4>
+                    <p><span id="top-solar-v">0.00</span> <span style="font-size: 13px; color: var(--solar-accent);">VOLT</span></p>
+                    <div class="widget-sub">Arus: <span id="top-solar-i" style="color:var(--solar-accent); font-weight:700;">0</span> mA | <span id="top-solar-p">0</span> mW</div>
                 </div>
                 <div class="widget-icon" style="z-index:2;">☀️</div>
             </div>
 
             <!-- 7. Baterai / Aki (INA219 #2 - 0x40) -->
-            <div class="widget-card glass-panel" id="card-batt" style="border-color: rgba(16, 185, 129, 0.35);">
+            <div class="widget-card glass-panel w-green" id="card-batt">
                 <div class="widget-info" style="z-index:2;">
-                    <h4 style="color: var(--aman);">🔋 BATERAI / AKI (INA219 #2)</h4>
-                    <p><span id="top-batt-v">0.00</span> <span style="font-size: 14px; color: var(--aman);">VOLT</span></p>
-                    <div class="widget-sub">Arus: <span id="top-batt-i" style="color:var(--aman); font-weight:bold;">0</span> mA (<span id="top-batt-pct" style="color:var(--text-main);">0%</span>)</div>
+                    <h4>🔋 BATERAI / AKI (INA219 #2)</h4>
+                    <p><span id="top-batt-v">0.00</span> <span style="font-size: 13px; color: var(--aman);">VOLT</span></p>
+                    <div class="widget-sub">Arus: <span id="top-batt-i" style="color:var(--aman); font-weight:700;">0</span> mA (<span id="top-batt-pct" style="color:var(--text-main); font-weight:700;">0%</span>)</div>
                 </div>
                 <div class="widget-icon" style="z-index:2;">🔋</div>
             </div>
 
             <!-- 8. Sumber Pengisian (CH4) -->
-            <div class="widget-card glass-panel" id="card-charge">
+            <div class="widget-card glass-panel w-indigo" id="card-charge">
                 <div class="widget-info" style="z-index:2;">
                     <h4>⚡ SUMBER PENGISIAN (CH4)</h4>
-                    <p id="top-charge-mode" style="font-size: 18px; color: var(--aman); margin-top: 10px;">☀️ SOLAR PANEL</p>
-                    <div class="widget-sub">ATS (&lt;7V): <span id="top-ats-stat" style="color:var(--aman); font-weight:bold;">AUTO</span> | Pompa: <span id="top-pump-stat" style="color:var(--primary); font-weight:bold;">OFF</span></div>
+                    <p id="top-charge-mode" style="font-size: 16px; color: var(--aman); margin-top: 8px;">☀️ SOLAR PANEL</p>
+                    <div class="widget-sub">ATS (&lt;7V): <span id="top-ats-stat" style="color:var(--aman); font-weight:700;">AUTO</span> | Pompa: <span id="top-pump-stat" style="color:var(--primary); font-weight:700;">OFF</span></div>
                 </div>
                 <div class="widget-icon" style="z-index:2;">⚡</div>
             </div>
 
             <!-- 9. Status Mitigasi & Aktuator -->
-            <div class="widget-card glass-panel" id="card-mitigasi">
+            <div class="widget-card glass-panel w-rose" id="card-mitigasi">
                 <div class="widget-info" style="z-index:2;">
                     <h4>🚨 STATUS AKTUATOR</h4>
-                    <p id="top-pump-big" style="font-size: 18px; color: var(--text-muted); margin-top: 10px;">POMPA: STANDBY</p>
-                    <div class="widget-sub">Alarm: <span id="top-alarm-stat" style="font-weight:bold;">OFF</span> | Lampu: <span id="top-lamp-stat" style="font-weight:bold;">OFF</span></div>
+                    <p id="top-pump-big" style="font-size: 16px; color: var(--text-muted); margin-top: 8px;">POMPA: STANDBY</p>
+                    <div class="widget-sub">Alarm: <span id="top-alarm-stat" style="font-weight:700;">OFF</span> | Lampu: <span id="top-lamp-stat" style="font-weight:700;">OFF</span></div>
                 </div>
                 <div class="widget-icon" style="z-index:2;">⚙️</div>
             </div>
 
             <!-- 10. Sinyal LoRa (SX1278 / Ra-02) -->
-            <div class="widget-card glass-panel">
+            <div class="widget-card glass-panel w-blue" id="card-lora">
                 <div class="widget-info" style="z-index:2;">
                     <h4>📡 SINYAL LORA (RA-02)</h4>
-                    <p><span id="top-lora-rssi">--</span> <span style="font-size: 14px; color: var(--primary);">dBm</span></p>
-                    <div class="widget-sub">SNR: <span id="top-lora-snr" style="color:var(--aman); font-weight:bold;">0.0</span> dB | <span id="top-last-sync" style="color:var(--primary); font-weight:bold;">STANDBY</span></div>
+                    <p><span id="top-lora-rssi">--</span> <span style="font-size: 13px; color: #2563eb;">dBm</span></p>
+                    <div class="widget-sub">SNR: <span id="top-lora-snr" style="color:var(--aman); font-weight:700;">0.0</span> dB | <span id="top-last-sync" style="color:var(--primary); font-weight:700;">STANDBY</span></div>
                 </div>
-                <div class="widget-icon" style="color:var(--primary); z-index:2;">📡</div>
+                <div class="widget-icon" style="z-index:2;">📡</div>
             </div>
         </div>
 
@@ -195,10 +193,10 @@
                 🌐 OVERVIEW UTAMA (SMART MONITORING)
             </button>
             <button class="sub-nav-btn btn-sfx" id="tab-btn-power" onclick="switchSubMenu('power')">
-                ⚡ TELEMETRI DAYA, GRAFIK INA219 & SMART ATS (&lt; 7V)
+                ⚡ TELEMETRI DAYA, GRAFIK INA219 &amp; SMART ATS (&lt; 7V)
             </button>
             <button class="sub-nav-btn btn-sfx" id="tab-btn-logs" onclick="switchSubMenu('logs')">
-                📋 DATABASE RIWAYAT & LAPORAN LENGKAP
+                📋 DATABASE RIWAYAT &amp; LAPORAN LENGKAP
             </button>
         </div>
 
@@ -209,25 +207,27 @@
                 <div class="left-column">
                     <div class="content-box glass-panel">
                         <div class="header-box">
-                            <h3>🗺️ PETA GEOSPASIAL & PEMANTAUAN NODE (KALIDERES)</h3>
+                            <h3>🗺️ PETA GEOSPASIAL &amp; PEMANTAUAN NODE (KALIDERES)</h3>
                             <div style="display:flex; gap:8px; align-items:center;">
-                                <button class="btn-export btn-sfx" id="btn-map-mode" onclick="toggleMapLayer()" style="padding:4px 8px; font-size:10px;">🗺️ MODE JALAN</button>
-                                <button class="btn-export btn-sfx" onclick="centerMap()" style="padding:4px 8px; font-size:10px;">🎯 FOKUS LOKASI</button>
+                                <button class="btn-export btn-sfx" id="btn-map-mode" onclick="toggleMapLayer()">🗺️ MODE JALAN</button>
+                                <button class="btn-export btn-sfx" onclick="centerMap()">🎯 FOKUS LOKASI</button>
                             </div>
                         </div>
                         <div class="map-container"><div id="map"></div></div>
                     </div>
+
                     <div class="content-box glass-panel">
                         <div class="header-box">
                             <h3>📊 GRAFIK FLUKTUASI ELEVASI AIR (0–30 CM)</h3>
-                            <div id="txt-forecast" class="ai-forecast-badge" style="border-color:#c084fc; color:#c084fc;">🧠 AI PREDICTIVE MODEL ACTIVE</div>
+                            <div id="txt-forecast" class="ai-forecast-badge">🧠 AI PREDICTIVE MODEL ACTIVE</div>
                         </div>
                         <div class="chart-container"><canvas id="waterChart"></canvas></div>
                     </div>
+
                     <div class="content-box glass-panel" style="margin-bottom: 0;">
                         <div class="header-box">
-                            <h3>📋 DATABASE TELEMETRI CLOUD & DAYA</h3>
-                            <div style="display:flex; gap:10px;">
+                            <h3>📋 DATABASE TELEMETRI CLOUD &amp; DAYA</h3>
+                            <div style="display:flex; gap:8px; flex-wrap:wrap;">
                                 <button class="btn-export btn-sfx" onclick="switchSubMenu('logs')">🔍 BUKA TABEL PENUH</button>
                                 <button class="btn-export btn-pdf btn-sfx" onclick="generatePDF()">📄 CETAK PDF</button>
                                 <button class="btn-export btn-sfx" onclick="downloadCSV()">💾 EXPORT CSV</button>
@@ -255,20 +255,24 @@
 
                 <div class="right-column">
                     <div class="content-box glass-panel">
-                        <div class="header-box" style="margin-bottom:8px; flex-wrap:wrap; gap:5px;">
+                        <div class="header-box" style="margin-bottom:10px;">
                             <h3>📷 SMART CAMERA (CLOUD + LOKAL)</h3>
-                            <div style="display:flex; align-items:center; gap:5px; font-family:var(--font-tech); font-size:9px; color:var(--text-muted); flex-wrap:wrap;">
-                                <span class="pcb-led pcb-tx" id="led-tx"></span> TX
-                                <span class="pcb-led pcb-rx" id="led-rx"></span> RX
-                                <button class="btn-export btn-sfx" id="btn-cam-mode" onclick="toggleCamMode()" style="padding:3px 7px; font-size:9px; border-color:#38bdf8; color:#38bdf8;">☁️ CLOUD</button>
-                                <button class="btn-export btn-sfx dev-only" id="btn-autosweep" onclick="toggleAutoSweep()" style="padding:3px 7px; font-size:9px; border-color:#10b981; color:#10b981;">🔄 PATROLI: OFF</button>
-                                <button class="btn-export btn-sfx dev-only" id="btn-flash" onclick="toggleFlashLED()" style="padding:3px 7px; font-size:9px; border-color:#facc15; color:#facc15;">💡 FLASH: OFF</button>
-                                <button class="btn-export btn-sfx" id="btn-fit" onclick="toggleCamFit()" style="padding:3px 6px; font-size:9px;">🖼️ FULL SENSOR</button>
-                                <button class="btn-export btn-sfx dev-only" onclick="changeCamIPPrompt()" style="padding:3px 6px; font-size:9px;">⚙️ IP CAM</button>
-                                <button class="btn-export btn-sfx" onclick="toggleYolo()" style="padding:3px 6px; font-size:9px; border-color:#4ade80; color:#4ade80;">YOLOv10n AI</button>
-                                <button class="btn-export btn-sfx" onclick="toggleFullscreenCam()" style="padding:3px 6px; font-size:9px;">⛶ FULL</button>
+                            <div style="display:flex; align-items:center; gap:8px; font-family:var(--font-tech); font-size:10px; color:var(--text-muted);">
+                                <span><span class="pcb-led pcb-tx" id="led-tx"></span> TX</span>
+                                <span><span class="pcb-led pcb-rx" id="led-rx"></span> RX</span>
                             </div>
                         </div>
+
+                        <div class="cam-toolbar">
+                            <button class="btn-export btn-sfx" id="btn-cam-mode" onclick="toggleCamMode()">☁️ CLOUD</button>
+                            <button class="btn-export btn-sfx dev-only" id="btn-autosweep" onclick="toggleAutoSweep()" style="border-color:var(--aman); color:var(--aman);">🔄 PATROLI: OFF</button>
+                            <button class="btn-export btn-sfx dev-only" id="btn-flash" onclick="toggleFlashLED()" style="border-color:var(--solar-accent); color:var(--solar-accent);">💡 FLASH: OFF</button>
+                            <button class="btn-export btn-sfx" id="btn-fit" onclick="toggleCamFit()">🖼️ FULL SENSOR</button>
+                            <button class="btn-export btn-sfx dev-only" onclick="changeCamIPPrompt()">⚙️ IP CAM</button>
+                            <button class="btn-export btn-sfx" onclick="toggleYolo()" style="border-color:var(--aman); color:var(--aman);">YOLOv10n AI</button>
+                            <button class="btn-export btn-sfx" onclick="toggleFullscreenCam()">⛶ FULL</button>
+                        </div>
+
                         <div class="cctv-feed" id="cctv-feed">
                             <img id="espcam-stream" src="" style="width:100%; height:100%; object-fit:contain; position:absolute; top:0; left:0; z-index:0; transition: transform 0.25s ease;" alt="Menunggu Stream dari ESP32-CAM...">
 
@@ -277,8 +281,7 @@
                                 <div class="cctv-badge">ZOOM: <span id="cam-zoom-label">1.0x</span> | FLASH: <span id="cam-flash-badge">OFF</span> | SERVO: <span id="cam-servo-label" style="color:#10b981;">90° / 90°</span></div>
                             </div>
 
-                            <!-- Panel Pintas Zoom, Flash & Patroli Otomatis di Layar Kamera -->
-                            <div style="position:absolute; bottom:12px; left:12px; z-index:10; display:flex; gap:5px; background:rgba(0,5,15,0.78); padding:6px 8px; border-radius:8px; border:1px solid rgba(56,189,248,0.4); backdrop-filter:blur(6px); align-items:center;">
+                            <div style="position:absolute; bottom:12px; left:12px; z-index:10; display:flex; gap:5px; background:rgba(2,6,23,0.8); padding:6px 8px; border-radius:8px; border:1px solid rgba(56,189,248,0.4); backdrop-filter:blur(6px); align-items:center;">
                                 <button class="btn-servo btn-sfx" style="width:30px; height:30px;" onclick="adjustZoom(-0.2)" title="Zoom Out">➖</button>
                                 <button class="btn-servo btn-sfx" style="padding:0 8px; height:30px; font-size:10px; font-family:var(--font-tech);" onclick="resetZoom()" title="Reset 1.0x">1.0x</button>
                                 <button class="btn-servo btn-sfx" style="width:30px; height:30px;" onclick="adjustZoom(0.2)" title="Zoom In">➕</button>
@@ -303,39 +306,39 @@
                     </div>
 
                     <!-- KONTROL MODE SISTEM & 4-CHANNEL RELAY (KHUSUS DEVELOPER) -->
-                    <div class="content-box glass-panel dev-only" style="border-color: var(--primary);">
+                    <div class="content-box glass-panel dev-only" style="border-top: 3px solid var(--primary);">
                         <div class="header-box">
-                            <h3 style="color: var(--primary);">⚡ 4-CHANNEL RELAY CONTROL & SYSTEM MODE</h3>
-                            <span style="font-size: 9px; font-family: var(--font-tech); color: var(--text-muted);">SYNC HMI KINCO + ESP32</span>
+                            <h3 style="color: var(--primary);">⚡ 4-CHANNEL RELAY CONTROL &amp; SYSTEM MODE</h3>
+                            <span style="font-size: 9.5px; font-family: var(--font-tech); color: var(--text-muted);">SYNC HMI KINCO + ESP32</span>
                         </div>
-                        <button id="btn-sys-mode" class="btn-export btn-sfx" onclick="toggleSystemMode()" style="width:100%; padding:10px; margin-bottom:10px; justify-content:space-between; font-weight:bold; border-color:var(--aman); background:var(--aman); color:#000;">
+                        <button id="btn-sys-mode" class="btn-export btn-sfx relay-btn" onclick="toggleSystemMode()" style="width:100%; margin-bottom:10px; border-color:var(--aman); background:var(--aman); color:#ffffff;">
                             <span>🤖 MODE KENDALI SISTEM</span>
-                            <span id="badge-sys-mode" style="background: rgba(0,0,0,0.2); padding: 2px 8px; border-radius: 4px;">AUTO SENSOR</span>
+                            <span id="badge-sys-mode" class="relay-pill" style="background: rgba(0,0,0,0.2); color:#ffffff;">AUTO SENSOR</span>
                         </button>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                            <button id="btn-relay-ch1" class="btn-export btn-sfx" onclick="toggleRelayTest(1)" style="padding: 10px; justify-content: space-between; font-weight: bold; border-color: var(--primary);">
+                        <div class="relay-grid">
+                            <button id="btn-relay-ch1" class="btn-export btn-sfx relay-btn" onclick="toggleRelayTest(1)" style="border-color: var(--primary);">
                                 <span>🚰 CH1: TEST POMPA</span>
-                                <span id="badge-ch1" style="background: rgba(255,255,255,0.1); padding: 2px 6px; border-radius: 4px;">OFF</span>
+                                <span id="badge-ch1" class="relay-pill">OFF</span>
                             </button>
-                            <button id="btn-relay-ch2" class="btn-export btn-sfx" onclick="toggleRelayTest(2)" style="padding: 10px; justify-content: space-between; font-weight: bold; border-color: var(--bahaya); color: var(--bahaya);">
+                            <button id="btn-relay-ch2" class="btn-export btn-sfx relay-btn" onclick="toggleRelayTest(2)" style="border-color: var(--bahaya); color: var(--bahaya);">
                                 <span>🚨 CH2: TEST ALARM</span>
-                                <span id="badge-ch2" style="background: rgba(255,255,255,0.1); padding: 2px 6px; border-radius: 4px;">OFF</span>
+                                <span id="badge-ch2" class="relay-pill">OFF</span>
                             </button>
-                            <button id="btn-relay-ch3" class="btn-export btn-sfx" onclick="toggleRelayTest(3)" style="padding: 10px; justify-content: space-between; font-weight: bold; border-color: var(--waspada); color: var(--waspada);">
+                            <button id="btn-relay-ch3" class="btn-export btn-sfx relay-btn" onclick="toggleRelayTest(3)" style="border-color: var(--waspada); color: var(--waspada);">
                                 <span>🟠 CH3: LAMPU WASPADA</span>
-                                <span id="badge-ch3" style="background: rgba(255,255,255,0.1); padding: 2px 6px; border-radius: 4px;">OFF</span>
+                                <span id="badge-ch3" class="relay-pill">OFF</span>
                             </button>
-                            <button id="btn-relay-ch4" class="btn-export btn-sfx" onclick="toggleChargeMode()" style="padding: 10px; justify-content: space-between; font-weight: bold; border-color: var(--aman); color: var(--aman);">
+                            <button id="btn-relay-ch4" class="btn-export btn-sfx relay-btn" onclick="toggleChargeMode()" style="border-color: var(--aman); color: var(--aman);">
                                 <span>⚡ CH4: SUMBER CHARGE</span>
-                                <span id="badge-ch4" style="background: rgba(16,185,129,0.2); padding: 2px 6px; border-radius: 4px;">☀️ SOLAR</span>
+                                <span id="badge-ch4" class="relay-pill">☀️ SOLAR</span>
                             </button>
                         </div>
                     </div>
 
                     <div class="content-box glass-panel">
                         <div class="header-box">
-                            <h3>⚙️ BAR INDIKATOR TELEMETRI DAYA (INA219 & LORA)</h3>
-                            <button class="btn-export btn-sfx" onclick="switchSubMenu('power')" style="padding:3px 7px; font-size:9px;">📈 LIHAT GRAFIK DAYA</button>
+                            <h3>⚙️ BAR INDIKATOR TELEMETRI DAYA (INA219 &amp; LORA)</h3>
+                            <button class="btn-export btn-sfx" onclick="switchSubMenu('power')">📈 LIHAT GRAFIK DAYA</button>
                         </div>
                         <div class="diag-item"><div class="diag-label"><span>⚠️ LEVEL RISIKO AIR</span><span id="txt-risiko">0%</span></div><div class="diag-bar-bg"><div class="diag-bar-fill" id="bar-risiko" style="width: 0%; background: var(--aman);"></div></div></div>
                         <div class="diag-item"><div class="diag-label"><span>☀️ SOLAR PANEL (INA219 #1 - 0x41)</span><span id="txt-solar">0.00 V | 0 mA</span></div><div class="diag-bar-bg"><div class="diag-bar-fill" id="bar-solar" style="width: 0%; background: var(--waspada);"></div></div></div>
@@ -343,38 +346,38 @@
                         <div class="diag-item"><div class="diag-label"><span>📡 SINYAL LORA RA-02 (RSSI / SNR)</span><span id="txt-lora">MENUNGGU LORA...</span></div><div class="diag-bar-bg"><div class="diag-bar-fill" id="bar-lora" style="width: 0%; background: var(--primary);"></div></div></div>
                     </div>
 
-                    <div class="content-box glass-panel" style="border-color: var(--primary); box-shadow: inset 0 0 20px rgba(56, 189, 248, 0.08);">
-                        <div class="header-box" style="border-bottom-color: rgba(56, 189, 248, 0.25);">
-                            <h3 style="color: var(--primary);">🚰 PUMP & FLOWMETER TELEMETRY (YF-S201)</h3>
+                    <div class="content-box glass-panel" style="border-top: 3px solid var(--primary);">
+                        <div class="header-box">
+                            <h3 style="color: var(--primary);">🚰 PUMP &amp; FLOWMETER TELEMETRY (YF-S201)</h3>
                         </div>
-                        <div class="pump-card" style="position: relative;">
+                        <div class="pump-card">
                             <div class="pump-icon" id="pump-icon">⚙️</div>
                             <div style="flex-grow: 1;">
-                                <div style="font-size: 9px; color: var(--primary); text-transform: uppercase;">SMART RELAY CH1 STATUS</div>
-                                <div id="pump-status-text" style="font-size: 14px; font-weight: bold; color: var(--text-muted); font-family: var(--font-tech); margin-bottom:5px;">STANDBY</div>
+                                <div style="font-size: 9.5px; color: var(--primary); font-weight:700; text-transform: uppercase;">SMART RELAY CH1 STATUS</div>
+                                <div id="pump-status-text" style="font-size: 14px; font-weight: 800; color: var(--text-muted); font-family: var(--font-tech); margin: 3px 0 6px;">STANDBY</div>
                                 <div class="coriolis-data">
-                                    <div><span style="color:#64748b;">FLOW:</span> <span id="yf-flowrate" style="color:var(--primary);">0.00</span> L/min</div>
-                                    <div><span style="color:#64748b;">MASS:</span> <span id="coriolis-mass">0.00</span> kg/s</div>
+                                    <div><span style="color:var(--text-muted);">FLOW:</span> <span id="yf-flowrate" style="color:var(--primary);">0.00</span> L/min</div>
+                                    <div><span style="color:var(--text-muted);">MASS:</span> <span id="coriolis-mass">0.00</span> kg/s</div>
                                 </div>
                             </div>
                         </div>
                         <div class="flow-indicator"><div class="flow-bar" id="flow-bar"></div></div>
                     </div>
 
-                    <div class="content-box glass-panel" style="border-color: var(--bahaya);">
-                        <div class="header-box" style="border-bottom-color: rgba(239, 68, 68, 0.3);"><h3 style="color: var(--bahaya);">📞 KONTAK TANGGAP DARURAT</h3></div>
+                    <div class="content-box glass-panel" style="border-top: 3px solid var(--bahaya);">
+                        <div class="header-box"><h3 style="color: var(--bahaya);">📞 KONTAK TANGGAP DARURAT</h3></div>
                         <div class="sos-grid">
-                            <a href="tel:112" class="btn-sos btn-sfx" style="background-color: #ef4444;"><span style="font-size:14px;">🚒</span><span>DAMKAR (112)</span></a>
-                            <a href="tel:119" class="btn-sos btn-sfx" style="background-color: #f59e0b;"><span style="font-size:14px;">🚑</span><span>AMBULANS (119)</span></a>
-                            <a href="#map" onclick="focusPosko(event)" class="btn-sos full btn-sfx" style="background-color: #10b981;"><span style="font-size:14px;">🏥</span><span>POSKO EVAKUASI KEL. KAMAL</span></a>
+                            <a href="tel:112" class="btn-sos btn-sfx" style="background-color: #dc2626;"><span style="font-size:15px;">🚒</span><span>DAMKAR (112)</span></a>
+                            <a href="tel:119" class="btn-sos btn-sfx" style="background-color: #d97706;"><span style="font-size:15px;">🚑</span><span>AMBULANS (119)</span></a>
+                            <a href="#map" onclick="focusPosko(event)" class="btn-sos full btn-sfx" style="background-color: #059669;"><span style="font-size:15px;">🏥</span><span>POSKO EVAKUASI KEL. KAMAL</span></a>
                         </div>
                     </div>
 
                     <div class="content-box glass-panel" style="margin-bottom: 0;">
-                        <div class="header-box"><h3>💻 SYSTEM CLOUD CONSOLE & LOGS</h3></div>
+                        <div class="header-box"><h3>💻 SYSTEM CLOUD CONSOLE &amp; LOGS</h3></div>
                         <div class="terminal-box">
-                            <div id="terminalLog"><div class="terminal-line"><span style="color:#64748b;">[INIT]</span> <span style="color:var(--text-main);">A.E.G.I.S Smart Cloud SDK Booting... OK</span></div></div>
-                            <div class="terminal-input-wrapper dev-only"><span style="color:var(--primary);">dev@aegis:~#</span><input type="text" id="cmd-input" class="terminal-input" placeholder="Ketik 'help', 'sys manual', 'cam local', 'patroli on', 'pump on'..." autocomplete="off" spellcheck="false"></div>
+                            <div id="terminalLog"><div class="terminal-line"><span style="color:#94a3b8;">[INIT]</span> <span style="color:var(--terminal-text);">A.E.G.I.S Smart Cloud SDK Booting... OK</span></div></div>
+                            <div class="terminal-input-wrapper dev-only"><span style="color:#38bdf8;">dev@aegis:~#</span><input type="text" id="cmd-input" class="terminal-input" placeholder="Ketik 'help', 'sys manual', 'cam local', 'patroli on', 'pump on'..." autocomplete="off" spellcheck="false"></div>
                         </div>
                     </div>
                 </div>
@@ -386,27 +389,27 @@
                     <div class="content-box glass-panel">
                         <div class="header-box">
                             <h3>📈 GRAFIK RIWAYAT TEGANGAN: SOLAR PANEL vs BATERAI / AKI (VOLT)</h3>
-                            <span class="ai-forecast-badge" style="border-color:var(--bahaya); color:var(--bahaya);">⚠️ CUTOVER THRESHOLD: 7.0V</span>
+                            <span class="ai-forecast-badge" style="border-color:var(--bahaya); color:var(--bahaya); background:rgba(220,38,38,0.08);">⚠️ CUTOVER THRESHOLD: 7.0V</span>
                         </div>
                         <div class="chart-container" style="height: 290px;"><canvas id="powerVoltageChart"></canvas></div>
                     </div>
 
                     <div class="content-box glass-panel" style="margin-bottom: 0;">
                         <div class="header-box">
-                            <h3>⚡ GRAFIK RIWAYAT ARUS PENGISIAN & BEBAN (mA)</h3>
-                            <span style="font-size:10px; font-family:var(--font-tech); color:var(--primary);">DUAL INA219 I2C TELEMETRY (0x41 &amp; 0x40)</span>
+                            <h3>⚡ GRAFIK RIWAYAT ARUS PENGISIAN &amp; BEBAN (mA)</h3>
+                            <span style="font-size:10px; font-family:var(--font-tech); color:var(--primary); font-weight:700;">DUAL INA219 I2C TELEMETRY (0x41 &amp; 0x40)</span>
                         </div>
                         <div class="chart-container" style="height: 260px;"><canvas id="powerCurrentChart"></canvas></div>
                     </div>
                 </div>
 
                 <div class="right-column">
-                    <div class="content-box glass-panel" style="border-color: var(--aman);">
+                    <div class="content-box glass-panel" style="border-top: 3px solid var(--aman);">
                         <div class="header-box">
                             <h3 style="color: var(--aman);">🤖 SMART ATS (AUTOMATIC TRANSFER SWITCH - CH4)</h3>
                             <span id="ats-status-badge" class="badge bg-aman">AUTO CUTOVER (&lt;7V)</span>
                         </div>
-                        <p style="font-size: 12px; color: var(--text-muted); line-height: 1.5; margin-top: 0;">
+                        <p style="font-size: 12px; color: var(--text-muted); line-height: 1.6; margin-top: 0;">
                             Sistem memantau tegangan <b>Baterai / Aki (INA219 #2 - 0x40)</b> secara <i>real-time</i>. Jika tegangan turun di bawah <b><span id="lbl-ats-threshold" style="color:var(--bahaya);">7.0</span> V</b>, Relay <b>CH4 (GPIO 15)</b> otomatis memindahkan jalur pengisian ke <b>🔌 ADAPTOR DC</b> dan kembali ke Solar saat &ge; <b>8.0 V</b>.
                         </p>
 
@@ -426,21 +429,21 @@
                         </div>
 
                         <div class="dev-only" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 15px;">
-                            <button id="btn-ats-auto" class="btn-export btn-sfx" onclick="setATSMode(true)" style="padding: 12px; justify-content: center; font-weight: bold; background: var(--aman); color: #000; border-color: var(--aman);">
+                            <button id="btn-ats-auto" class="btn-export btn-sfx" onclick="setATSMode(true)" style="padding: 11px; justify-content: center; background: var(--aman); color: #ffffff; border-color: var(--aman);">
                                 🤖 MODE AUTO ATS (&lt; 7V)
                             </button>
-                            <button id="btn-ats-manual" class="btn-export btn-sfx" onclick="setATSMode(false)" style="padding: 12px; justify-content: center; font-weight: bold;">
+                            <button id="btn-ats-manual" class="btn-export btn-sfx" onclick="setATSMode(false)" style="padding: 11px; justify-content: center;">
                                 🖐️ MODE MANUAL OVERRIDE
                             </button>
                         </div>
 
                         <div class="dev-only" style="margin-top: 15px; padding-top: 12px; border-top: 1px dashed var(--glass-border);">
-                            <div style="font-size: 10px; font-family: var(--font-tech); color: var(--text-muted); margin-bottom: 8px;">🧪 PENGUJIAN &amp; SIMULASI OTOMATISASI ATS (&lt; 7V):</div>
+                            <div style="font-size: 10px; font-family: var(--font-tech); color: var(--text-muted); margin-bottom: 8px; font-weight:700;">🧪 PENGUJIAN &amp; SIMULASI OTOMATISASI ATS (&lt; 7V):</div>
                             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                                <button class="btn-export btn-sfx" onclick="simulateBatteryVoltage(6.2)" style="padding: 10px; justify-content: center; border-color: var(--bahaya); color: var(--bahaya); font-weight: bold;">
+                                <button class="btn-export btn-sfx" onclick="simulateBatteryVoltage(6.2)" style="padding: 10px; justify-content: center; border-color: var(--bahaya); color: var(--bahaya);">
                                     📉 UJI AKI DROP (6.2V ➔ ADAPTOR)
                                 </button>
-                                <button class="btn-export btn-sfx" onclick="simulateBatteryVoltage(12.4)" style="padding: 10px; justify-content: center; border-color: var(--aman); color: var(--aman); font-weight: bold;">
+                                <button class="btn-export btn-sfx" onclick="simulateBatteryVoltage(12.4)" style="padding: 10px; justify-content: center; border-color: var(--aman); color: var(--aman);">
                                     📈 UJI AKI PULIH (12.4V ➔ SOLAR)
                                 </button>
                             </div>
@@ -452,17 +455,17 @@
                             <h3>🔋 DETAIL TELEMETRI MODUL DUAL INA219</h3>
                         </div>
                         <div class="ats-info-grid" style="grid-template-columns: 1fr 1fr;">
-                            <div class="ats-metric-box" style="border-color: rgba(245, 158, 11, 0.4);">
-                                <span class="ats-label" style="color:var(--waspada);">☀️ INA219 #1 (SOLAR - 0x41)</span>
-                                <div style="font-family:var(--font-tech); font-size:13px; margin-top:6px; line-height:1.7;">
-                                    Tegangan : <b id="det-solar-v" style="color:#facc15;">0.00 V</b><br>
+                            <div class="ats-metric-box" style="border-color: #fde047; background: rgba(254, 249, 195, 0.35);">
+                                <span class="ats-label" style="color:var(--solar-accent);">☀️ INA219 #1 (SOLAR - 0x41)</span>
+                                <div style="font-family:var(--font-tech); font-size:13px; margin-top:6px; line-height:1.8; color:var(--text-main);">
+                                    Tegangan : <b id="det-solar-v" style="color:var(--solar-accent);">0.00 V</b><br>
                                     Arus     : <b id="det-solar-i">0 mA</b><br>
                                     Daya     : <b id="det-solar-p">0 mW</b>
                                 </div>
                             </div>
-                            <div class="ats-metric-box" style="border-color: rgba(16, 185, 129, 0.4);">
+                            <div class="ats-metric-box" style="border-color: #86efac; background: rgba(220, 252, 231, 0.35);">
                                 <span class="ats-label" style="color:var(--aman);">🔋 INA219 #2 (AKI - 0x40)</span>
-                                <div style="font-family:var(--font-tech); font-size:13px; margin-top:6px; line-height:1.7;">
+                                <div style="font-family:var(--font-tech); font-size:13px; margin-top:6px; line-height:1.8; color:var(--text-main);">
                                     Tegangan : <b id="det-batt-v" style="color:var(--aman);">0.00 V</b><br>
                                     Arus     : <b id="det-batt-i">0 mA</b><br>
                                     Kapasitas: <b id="det-batt-pct">0%</b>
@@ -478,12 +481,12 @@
                 <div class="content-box glass-panel" style="margin-bottom: 0;">
                     <div class="header-box">
                         <h3>📋 LOGS RIWAYAT TELEMETRI LENGKAP (FLOOD, FLOW, SOLAR, BATERAI, LORA, ATS)</h3>
-                        <div style="display:flex; gap:10px;">
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
                             <button class="btn-export btn-pdf btn-sfx" onclick="generatePDF()">📄 CETAK PDF</button>
                             <button class="btn-export btn-sfx" onclick="downloadCSV()">💾 EXPORT CSV LENGKAP</button>
                         </div>
                     </div>
-                    <div class="table-container" style="max-height: 520px;">
+                    <div class="table-container" style="max-height: 540px;">
                         <table>
                             <thead>
                                 <tr>
@@ -508,6 +511,6 @@
 
         </div>
     </div>
-    <script src="./main.js?v=aegis_pro5"></script>
+    <script src="./main.js?v=aegis_pro4"></script>
 </body>
 </html>
